@@ -1,0 +1,171 @@
+{% layout "layouts/base" %}
+{%- assign model_key = car.make | append: "|" | append: car.model -%}
+{%- assign reg = car.first_registration | reg_date -%}
+{%- assign year = car.first_registration | slice: 0, 4 -%}
+{%- if car.seller_type == "dealer" %}{% assign seller = car.seller_name %}{% else %}{% assign seller = "Private seller" %}{% endif -%}
+{%- if car.condition == "used" %}{% assign condition_word = "Used" %}{% else %}{% assign condition_word = car.condition | label: "condition" %}{% endif -%}
+{%- assign page_url = site_url | append: "/car/" | append: car.id | append: ".html" -%}
+{%- assign image_src = car.id | image_path | prepend: root -%}
+{%- assign image_abs = car.id | image_path | prepend: "/" | prepend: site_url -%}
+{%- assign country_name = car.country | label: "country" -%}
+{%- capture page_title %}{{ car.title }} · {{ car.price_eur | eur }}{% endcapture -%}
+{%- capture description -%}
+{{ condition_word }} {{ year }} {{ car.title }}: {{ car.mileage_km | km }}, {{ car.fuel | label: "fuel" | downcase }}, {{ car.transmission | label: "transmission" | downcase }}, {{ car.power_kw }} kW ({{ car.power_hp }} hp), {{ car.price_eur | eur }}. {{ seller }} in {{ car.city }}, {{ country_name }}.
+{%- endcapture -%}
+
+{% block title %}{{ page_title }} — {{ site.name }}{% endblock %}
+{% block body_class %}car-page{% endblock %}
+
+{% block head %}
+  <meta name="description" content="{{ description | escape }}">
+  <link rel="canonical" href="{{ page_url }}">
+  <meta property="og:type" content="product">
+  <meta property="og:title" content="{{ page_title | escape }}">
+  <meta property="og:description" content="{{ description | escape }}">
+  <meta property="og:url" content="{{ page_url }}">
+  <meta property="og:image" content="{{ image_abs }}">
+  <meta property="og:image:width" content="{{ image.width }}">
+  <meta property="og:image:height" content="{{ image.height }}">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{
+    "@context": "https://schema.org",
+    "@type": "Car",
+    "name": {{ car.title | json }},
+    "brand": { "@type": "Brand", "name": {{ car.make | json }} },
+    "model": {{ car.model | json }},
+    "vehicleConfiguration": {{ car.variant | json }},
+    "bodyType": {{ car.body_type | label: "body_type" | json }},
+    "color": {{ car.color | label: "color" | json }},
+    "fuelType": {{ car.fuel | label: "fuel" | json }},
+    "vehicleTransmission": {{ car.transmission | label: "transmission" | json }},
+    "driveWheelConfiguration": {{ car.drivetrain | label: "drivetrain" | json }},
+    "numberOfDoors": {{ car.doors }},
+    "seatingCapacity": {{ car.seats }},
+    "dateVehicleFirstRegistered": {{ car.first_registration | json }},
+    "mileageFromOdometer": { "@type": "QuantitativeValue", "value": {{ car.mileage_km }}, "unitCode": "KMT" },
+    "vehicleEngine": {
+      "@type": "EngineSpecification",
+      "enginePower": { "@type": "QuantitativeValue", "value": {{ car.power_kw }}, "unitCode": "KWT" }
+      {%- if car.engine_cc %}, "engineDisplacement": { "@type": "QuantitativeValue", "value": {{ car.engine_cc }}, "unitCode": "CMQ" }{% endif %}
+    },
+    "numberOfPreviousOwners": {{ car.previous_owners }},
+    "image": {{ image_abs | json }},
+    "offers": {
+      "@type": "Offer",
+      "price": {{ car.price_eur }},
+      "priceCurrency": "EUR",
+      "availability": "https://schema.org/{% if car.status == "sold" %}SoldOut{% else %}InStock{% endif %}",
+      "itemCondition": "https://schema.org/{% if car.condition == "new" %}NewCondition{% else %}UsedCondition{% endif %}",
+      "url": {{ page_url | json }},
+      "seller": {% if car.seller_type == "dealer" -%}
+        { "@type": "AutoDealer", "name": {{ car.seller_name | json }}, "address": { "@type": "PostalAddress", "addressLocality": {{ car.city | json }}, "addressCountry": {{ car.country | json }} } }
+      {%- else -%}
+        { "@type": "Person", "name": "Private seller" }
+      {%- endif %}
+    }
+  }</script>
+{% endblock %}
+
+{% block content %}
+  <header class="topbar">
+    {% render "partials/brand", site: site, home: home %}
+    <a class="link-button back-link" href="{{ home }}" onclick="if (document.referrer.startsWith(location.origin) && history.length > 1) { history.back(); return false; }">← Back to results</a>
+  </header>
+
+  <main class="listing">
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="{{ home }}">{{ site.name }}</a><span aria-hidden="true">›</span>
+      <a href="{{ home | results_url: "make", car.make | escape }}">{{ car.make }}</a><span aria-hidden="true">›</span>
+      <a href="{{ home | results_url: "make", car.make, "model", model_key }}">{{ car.model }}</a>
+    </nav>
+
+    {% if car.status == "sold" %}<p class="sold-banner">This car has been sold. <a href="{{ home | results_url: "make", car.make, "model", model_key }}">See similar {{ car.make }} {{ car.model }}</a></p>{% endif %}
+
+    <div class="listing-grid">
+      <figure class="photo"{% if car.thumb %} style="background-image:url({{ car.thumb | thumb_url }})"{% endif %}>
+        <img src="{{ image_src }}" width="{{ image.width }}" height="{{ image.height }}" alt="{{ car.color | label: "color" }} {{ car.title | escape }}" fetchpriority="high">
+        {% if car.condition != "used" %}<span class="tag">{{ car.condition | label: "condition" }}</span>{% endif %}
+      </figure>
+
+      <section class="summary" aria-labelledby="car-title">
+        <h1 id="car-title">{{ car.title }}</h1>
+        <div class="price-row">
+          <span class="price">{{ car.price_eur | eur }}</span>
+          <span class="rating {{ car.price_rating }}">{{ car.price_rating | label: "price_rating" }}</span>
+        </div>
+        {% if car.vat_deductible %}<p class="vat">VAT deductible</p>{% endif %}
+        <ul class="facts">
+          <li><span>First registration</span><strong>{{ reg }}</strong></li>
+          <li><span>Mileage</span><strong>{{ car.mileage_km | km }}</strong></li>
+          <li><span>Fuel</span><strong>{{ car.fuel | label: "fuel" }}</strong></li>
+          <li><span>Gearbox</span><strong>{{ car.transmission | label: "transmission" }}</strong></li>
+          <li><span>Power</span><strong>{{ car.power_kw }} kW ({{ car.power_hp }} hp)</strong></li>
+          <li><span>Owners</span><strong>{{ car.previous_owners }}</strong></li>
+        </ul>
+        <div class="seller">
+          <strong>{{ seller }}</strong>
+          <span>{{ car.seller_type | label: "seller_type" }} · {{ car.city }}, {{ country_name }}</span>
+        </div>
+      </section>
+    </div>
+
+    <section class="detail">
+      <h2>Basics</h2>
+      <dl class="spec-table">
+        <div><dt>First registration</dt><dd>{{ reg }}</dd></div>
+        <div><dt>Mileage</dt><dd>{{ car.mileage_km | km }}</dd></div>
+        <div><dt>Condition</dt><dd>{{ car.condition | label: "condition" }}</dd></div>
+        <div><dt>Body type</dt><dd>{{ car.body_type | label: "body_type" }}</dd></div>
+        <div><dt>Fuel type</dt><dd>{{ car.fuel | label: "fuel" }}</dd></div>
+        <div><dt>Gearbox</dt><dd>{{ car.transmission | label: "transmission" }}{% if car.gears > 1 %} · {{ car.gears }} gears{% endif %}</dd></div>
+        <div><dt>Power</dt><dd>{{ car.power_kw }} kW ({{ car.power_hp }} hp)</dd></div>
+        {% if car.engine_cc %}<div><dt>Engine size</dt><dd>{{ car.engine_cc | num }} cc</dd></div>{% endif %}
+        <div><dt>Drivetrain</dt><dd>{{ car.drivetrain | label: "drivetrain" }}</dd></div>
+        <div><dt>Doors / seats</dt><dd>{{ car.doors }} / {{ car.seats }}</dd></div>
+      </dl>
+
+      <h2>Energy &amp; emissions</h2>
+      <dl class="spec-table">
+        {% if car.consumption_l_100km %}<div><dt>Consumption</dt><dd>{{ car.consumption_l_100km }} l/100 km</dd></div>{% endif %}
+        <div><dt>CO₂ emissions</dt><dd>{{ car.co2_g_km }} g/km</dd></div>
+        {% if car.emission_class %}<div><dt>Emission class</dt><dd>{{ car.emission_class | label: "emission_class" }}</dd></div>{% endif %}
+        {% if car.battery_kwh %}<div><dt>Battery</dt><dd>{{ car.battery_kwh }} kWh</dd></div>{% endif %}
+        {% if car.range_km %}<div><dt>Electric range</dt><dd>{{ car.range_km | km }}</dd></div>{% endif %}
+      </dl>
+
+      <h2>History</h2>
+      <dl class="spec-table">
+        <div><dt>Previous owners</dt><dd>{{ car.previous_owners }}</dd></div>
+        <div><dt>Accident-free</dt><dd>{{ car.accident_free | yesno }}</dd></div>
+        <div><dt>Full service history</dt><dd>{{ car.full_service_history | yesno }}</dd></div>
+        <div><dt>Non-smoker vehicle</dt><dd>{{ car.non_smoker | yesno }}</dd></div>
+        <div><dt>Warranty</dt><dd>{% if car.warranty_months > 0 %}{{ car.warranty_months }} months{% else %}None{% endif %}</dd></div>
+      </dl>
+
+      <h2>Appearance</h2>
+      <dl class="spec-table">
+        <div><dt>Exterior colour</dt><dd>{{ car.color | label: "color" }}{% if car.metallic %} metallic{% endif %}</dd></div>
+        <div><dt>Upholstery</dt><dd>{{ car.interior | label: "interior" }}</dd></div>
+      </dl>
+
+      {% if car.features.size > 0 %}
+      <h2>Equipment ({{ car.features.size }})</h2>
+      <ul class="feature-list">{% for f in car.features %}<li>{{ f | label: "features" }}</li>{% endfor %}</ul>
+      {% endif %}
+
+      <h2>Listing</h2>
+      <dl class="spec-table">
+        <div><dt>Seller</dt><dd>{{ seller }}</dd></div>
+        <div><dt>Location</dt><dd>{{ car.city }}, {{ country_name }}</dd></div>
+        <div><dt>VAT deductible</dt><dd>{{ car.vat_deductible | yesno }}</dd></div>
+        <div><dt>Listed on</dt><dd>{{ car.listed_at }}</dd></div>
+        <div><dt>Listing ID</dt><dd>{{ car.id }}</dd></div>
+      </dl>
+
+      <p class="more-like">
+        <a class="secondary-button" href="{{ home | results_url: "make", car.make, "model", model_key }}">More {{ car.make }} {{ car.model }}</a>
+        <a class="secondary-button" href="{{ home | results_url: "body_type", car.body_type, "city", car.city }}">{{ car.body_type | label: "body_type" }}s in {{ car.city }}</a>
+      </p>
+    </section>
+  </main>
+{% endblock %}

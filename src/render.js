@@ -1,0 +1,99 @@
+// Renders Liquid templates while recording every piece of data they read.
+//
+// Each entity handed to a template (a car, the site config, the label tables)
+// is wrapped in a Proxy. LiquidJS checks a property with hasOwnProperty and
+// then reads it, so both traps record "<entity>\t<field>" — including fields
+// that do not exist yet, e.g. `{% if car.status == "sold" %}` before any car
+// has a status. A condition that was evaluated is a dependency even when its
+// branch did not render, which makes the recorded set complete for that output.
+
+import { cardHtml } from "./card.js";
+import { Liquid } from "liquidjs";
+import { thumbHashToDataURL } from "thumbhash";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const IGNORED = new Set(["next", "toLiquid", "toValue", "liquidMethodMissing", "then", "constructor", "size", "first", "last"]);
+const num = new Intl.NumberFormat("en");
+const eur = new Intl.NumberFormat("en", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
+
+/** Template files a root template pulls in through layout/render/include (static scan). */
+export function templateClosure(root, name, seen = new Set()) {
+  const file = name.endsWith(".liquid") ? name : `${name}.liquid`;
+  if (seen.has(file)) return seen;
+  seen.add(file);
+  const source = readFileSync(join(root, file), "utf8");
+  for (const m of source.matchAll(/\{%-?\s*(?:layout|render|include)\s+["']([^"']+)["']/g)) templateClosure(root, m[1], seen);
+  return seen;
+}
+
+export function createRenderer({ root = "templates", manifest, site, siteUrl, image }) {
+  const liquid = new Liquid({ root, extname: ".liquid", cache: true, strictFilters: true });
+  let reads = null; // the Set being filled by the render in progress (renders are synchronous)
+  const record = (entity, field) => {
+    if (reads && typeof field === "string" && !IGNORED.has(field)) reads.add(`${entity}\t${field}`);
+  };
+  const track = (entity, obj) => new Proxy(obj, {
+    get(target, key, receiver) {
+      record(entity, key);
+      return Reflect.get(target, key, receiver);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      record(entity, key);
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+
+  const labelMaps = new Map(manifest.facets.map((f) => [f.field, new Map(f.values.map((v) => [f.parent ? v.key.split("|")[1] : v.key, v.label]))]));
+
+  const label = (raw, field) => {
+    record("labels", field); // label tables are data too
+    return labelMaps.get(field)?.get(String(raw)) ?? String(raw ?? "");
+  };
+  liquid.registerFilter("label", label);
+  liquid.registerFilter("cards_html", (entries, root) => entries.map(({ car, id }, i) => cardHtml(
+    track(`car:${car.id}`, car), id, { image, label: (field, raw) => label(raw, field),
+      root, eager: i < 3 }
+  )).join(""));
+  liquid.registerFilter("eur", (v) => eur.format(v));
+  liquid.registerFilter("num", (v) => num.format(v));
+  liquid.registerFilter("km", (v) => `${num.format(v)} km`);
+  liquid.registerFilter("reg_date", (v) => String(v).split("-").reverse().join("/"));
+  liquid.registerFilter("yesno", (v) => (v ? "Yes" : "No"));
+  liquid.registerFilter("json", (v) => JSON.stringify(v ?? null).replace(/</g, "\\u003c"));
+  liquid.registerFilter("thumb_url", (b64) => thumbHashToDataURL(Buffer.from(String(b64), "base64")));
+  liquid.registerFilter("image_path", (id) => image.path.replace("{id}", id));
+  liquid.registerFilter("results_url", (base, ...pairs) => {
+    const params = new URLSearchParams();
+    for (let i = 0; i + 1 < pairs.length; i += 2) params.append(pairs[i], pairs[i + 1]);
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
+  });
+
+  const closures = new Map();
+  const templatesOf = (name) => {
+    if (!closures.has(name)) closures.set(name, [...templateClosure(root, name)]);
+    return closures.get(name);
+  };
+
+  function render(template, context) {
+    reads = new Set();
+    try {
+      const html = liquid.renderFileSync(template, context);
+      return { html, reads, templates: templatesOf(template) };
+    } finally {
+      reads = null;
+    }
+  }
+
+  const common = { site: track("site", site), site_url: siteUrl, image };
+
+  return {
+    renderHome: (records) => render("index", {
+      ...common, root: "", home: "./",
+      entries: records.slice(0, manifest.pageSize).map((car, id) => ({ car, id })),
+      item_name: records.length === 1 ? (manifest.itemName?.one ?? "item") : (manifest.itemName?.other ?? "items"),
+    }),
+    renderCar: (car) => render("car", { ...common, car: track(`car:${car.id}`, car), root: "../", home: "../" }),
+  };
+}

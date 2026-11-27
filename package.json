@@ -1,0 +1,23 @@
+{
+  "name": "local-catalog",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A 100% static car catalog with client-side faceted filtering powered by Roaring bitmaps.",
+  "type": "module",
+  "scripts": {
+    "generate": "node scripts/generate.js --count 100000 --out data/cars.jsonl",
+    "build": "node scripts/build.js --in data/cars.jsonl --out dist",
+    "serve": "node scripts/serve.js dist 4173",
+    "start": "npm run generate && npm run photos && npm run build && npm run serve",
+    "test": "node --test test/",
+    "bench": "node bench/bench.js",
+    "serve:h2": "node scripts/serve-h2.js dist 4443",
+    "bench:net": "node scripts/build.js --out dist-k1 --cards-chunk 1 > /dev/null && node bench/network.js",
+    "photos": "node scripts/photos.js --in data/cars.jsonl --out data/img"
+  },
+  "devDependencies": {
+    "liquidjs": "^10.30.1",
+    "sharp": "^0.33.5",
+    "thumbhash": "^0.1.1"
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "name": "Static Motors",
+  "itemName": { "one": "car", "other": "cars" },
+  "pageSize": 24,
+  "docsChunkSize": 50,
+  "image": { "path": "img/{id}.webp", "width": 640, "height": 360, "dir": "data/img" },
+  "cards": {
+    "chunkSize": 16,
+    "fields": ["id", "thumb", "title", "price_eur", "price_rating", "first_registration", "mileage_km", "fuel", "transmission",
+      "power_kw", "power_hp", "seller_name", "city", "country", "condition", "body_type", "color"]
+  },
+  "layout": [
+    "make", "range:price_eur", "range:year", "range:mileage_km", "body_type", "fuel", "transmission",
+    "flags", "range:power_hp", "features", "price_rating", "condition", "drivetrain", "range:range_km",
+    "color", "interior", "seats", "doors", "previous_owners", "emission_class", "seller_type", "country", "city"
+  ],
+  "open": ["make", "range:price_eur", "range:year", "range:mileage_km", "body_type", "fuel", "transmission", "flags"],
+  "search": {
+    "text": ["variant"],
+    "facets": ["make", "model", "body_type", "fuel", "transmission", "drivetrain", "color", "interior",
+      "condition", "features", "city", "country"],
+    "suggest": ["make", "model", "body_type", "fuel", "transmission", "drivetrain", "color", "features", "city", "country"],
+    "synonyms": {
+      "vw": "volkswagen", "volks": "volkswagen", "merc": "mercedes", "benz": "mercedes", "mb": "mercedes",
+      "bimmer": "bmw", "beemer": "bmw", "chevy": "chevrolet", "lambo": "lamborghini",
+      "landrover": "land", "rangerover": "range", 
+      "wagon": "estate", "kombi": "estate", "touring": "estate", "avant": "estate", "variant": "estate",
+      "cabrio": "convertible", "cabriolet": "convertible", "roadster": "convertible", "spider": "convertible",
+      "mpv": "van", "minivan": "van", "4x4": "awd", "4wd": "awd", "quattro": "awd", "xdrive": "awd", "4matic": "awd",
+      "ev": "electric", "bev": "electric", "phev": "plugin", "hev": "hybrid", "gas": "petrol", "gasoline": "petrol",
+      "benzin": "petrol", "auto": "automatic", "dsg": "automatic", "stick": "manual",
+      "gray": "grey", "colour": "color", "sat": "navigation", "satnav": "navigation", "gps": "navigation"
+    }
+  },
+  "facets": [
+    { "field": "make", "label": "Make", "child": "model", "sortBy": "count", "show": 8 },
+    { "field": "model", "label": "Model", "parent": "make", "sortBy": "label" },
+    { "field": "body_type", "label": "Body type", "sortBy": "count", "labels": { "suv": "SUV" } },
+    { "field": "fuel", "label": "Fuel type", "sortBy": "count",
+      "labels": { "plugin_hybrid": "Plug-in hybrid", "lpg": "LPG", "cng": "CNG" } },
+    { "field": "transmission", "label": "Gearbox", "sortBy": "count",
+      "labels": { "semi_automatic": "Semi-automatic" } },
+    { "field": "condition", "label": "Condition", "sortBy": "count",
+      "labels": { "pre_registered": "Pre-registered" } },
+    { "field": "drivetrain", "label": "Drivetrain", "sortBy": "count",
+      "labels": { "fwd": "Front-wheel drive", "rwd": "Rear-wheel drive", "awd": "All-wheel drive" } },
+    { "field": "features", "label": "Equipment", "multi": true, "op": "and", "sortBy": "count", "show": 10,
+      "labels": {
+        "apple_carplay": "Apple CarPlay", "android_auto": "Android Auto", "led_headlights": "LED headlights",
+        "isofix": "Isofix", "camera_360": "360° camera", "head_up_display": "Head-up display",
+        "leather_steering_wheel": "Leather steering wheel", "premium_sound": "Premium sound system"
+      } },
+    { "field": "price_rating", "label": "Price rating", "sortBy": "order",
+      "order": ["great", "good", "fair", "high"],
+      "labels": { "great": "Great price", "good": "Good price", "fair": "Fair price", "high": "Above market" } },
+    { "field": "color", "label": "Exterior colour", "sortBy": "count", "show": 8 },
+    { "field": "interior", "label": "Upholstery", "sortBy": "count",
+      "labels": { "part_leather": "Part leather" } },
+    { "field": "seats", "label": "Seats", "sortBy": "value" },
+    { "field": "doors", "label": "Doors", "sortBy": "value" },
+    { "field": "previous_owners", "label": "Previous owners", "cap": 4, "sortBy": "value",
+      "labels": { "0": "None (new)", "4": "4 or more" } },
+    { "field": "emission_class", "label": "Emission class", "sortBy": "order",
+      "order": ["euro6d", "euro6d_temp", "euro6", "euro5", "euro4"],
+      "labels": { "euro6d": "Euro 6d", "euro6d_temp": "Euro 6d-TEMP", "euro6": "Euro 6", "euro5": "Euro 5", "euro4": "Euro 4" } },
+    { "field": "seller_type", "label": "Seller", "sortBy": "count" },
+    { "field": "country", "label": "Country", "sortBy": "count",
+      "labels": { "DE": "Germany", "IT": "Italy", "FR": "France", "NL": "Netherlands", "BE": "Belgium", "AT": "Austria", "ES": "Spain" } },
+    { "field": "city", "label": "City", "sortBy": "count", "show": 8 }
+  ],
+  "flags": [
+    { "field": "accident_free", "label": "Accident-free" },
+    { "field": "full_service_history", "label": "Full service history" },
+    { "field": "non_smoker", "label": "Non-smoker vehicle" },
+    { "field": "warranty_months", "label": "With warranty", "min": 1 },
+    { "field": "vat_deductible", "label": "VAT deductible" },
+    { "field": "metallic", "label": "Metallic paint" }
+  ],
+  "ranges": [
+    { "field": "price_eur", "label": "Price", "format": "eur",
+      "options": [1000, 2500, 5000, 7500, 10000, 12500, 15000, 17500, 20000, 25000, 30000, 35000, 40000, 50000, 60000, 75000, 100000, 150000, 250000] },
+    { "field": "year", "source": "first_registration", "transform": "year", "label": "First registration", "format": "year",
+      "options": [2005, 2008, 2010, 2012, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026] },
+    { "field": "mileage_km", "label": "Mileage", "format": "km",
+      "options": [100, 5000, 10000, 20000, 30000, 50000, 75000, 100000, 125000, 150000, 200000, 250000] },
+    { "field": "power_hp", "label": "Power", "format": "hp",
+      "options": [75, 100, 125, 150, 200, 250, 300, 400, 500, 600] },
+    { "field": "range_km", "label": "Electric range", "format": "km",
+      "options": [50, 100, 200, 300, 400, 500, 600] }
+  ],
+  "sorts": [
+    { "key": "newest", "label": "Newest listings" },
+    { "key": "price_asc", "label": "Price: lowest first", "field": "price_eur", "dir": "asc" },
+    { "key": "price_desc", "label": "Price: highest first", "field": "price_eur", "dir": "desc" },
+    { "key": "mileage_asc", "label": "Mileage: lowest first", "field": "mileage_km", "dir": "asc" },
+    { "key": "year_desc", "label": "First registration: newest", "field": "first_registration", "dir": "desc" },
+    { "key": "power_desc", "label": "Power: highest first", "field": "power_hp", "dir": "desc" }
+  ]
+}

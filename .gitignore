@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-*/
+state/
+data/*.jsonl
+data/img/
+.cert/
+.DS_Store
