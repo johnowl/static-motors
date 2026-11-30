@@ -138,11 +138,9 @@ route("GET", /^\/api\/jobs$/, () => {
     ORDER BY CASE j.status WHEN 'running' THEN 0 WHEN 'waiting' THEN 1 ELSE 2 END, j.id DESC LIMIT 200`).all()
     .map((j) => ({ ...j, summary: j.summary ? JSON.parse(j.summary) : null, eta: publisher.eta(j, now) }));
   const counts = Object.fromEntries(db.prepare("SELECT status, COUNT(*) AS n FROM jobs GROUP BY status").all().map((r) => [r.status, r.n]));
-  const tombstones = publisher.manifest.deleted?.count ?? 0;
-  const compacted = Number(getMeta(db, "compacted") ?? 0);
   return {
     jobs, counts, now, staleSince: getMeta(db, "index_stale_since"), quietMs: publisher.quietMs, maxWaitMs: publisher.maxWaitMs,
-    holes: { tombstones, pendingCompaction: Math.max(0, tombstones - compacted) },
+    segments: { deltaCars: publisher.manifest.delta?.count ?? 0, tombstones: publisher.manifest.deleted?.count ?? 0, base: publisher.manifest.count },
   };
 });
 
@@ -159,10 +157,10 @@ route("POST", /^\/api\/jobs\/(\d+)\/run$/, (req, url, [id]) => {
   return { ok: true };
 });
 
-route("POST", /^\/api\/jobs\/(full-build|compact)$/, (req, url, [kind]) => {
+route("POST", /^\/api\/jobs\/(full-build|merge|compact)$/, (req, url, [kind]) => {
   const now = Date.now();
   const id = db.prepare("INSERT INTO jobs (kind, status, created_at, last_event_at) VALUES (?, 'waiting', ?, ?)")
-    .run(kind === "compact" ? "compact" : "full_build", now, now).lastInsertRowid;
+    .run(kind === "full-build" ? "full_build" : "merge", now, now).lastInsertRowid;
   return [201, { id: Number(id) }];
 });
 
@@ -216,6 +214,7 @@ route("GET", /^\/api\/deps\/car\/(\d+)$/, (req, url, [idText]) => {
       cardFields: manifest.cards?.fields ?? [],
     },
     indexParts: [...parts].map(([part, from]) => ({ part, fields: from })),
+    inDelta: !!db.prepare("SELECT 1 FROM delta WHERE id = ?").get(id),
     pending: pendingFor(id),
   };
 });

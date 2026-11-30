@@ -7,7 +7,7 @@
 //   1. ingestion  — HTTP PUTs against the real admin server (SQLite + outbox)
 //   2. publishing — one update job for batches of 1 … 10,000 changed cars
 //   3. a realistic burst: many events repeating on the same cars (coalescing)
-//   4. expensive kinds: new paint (photo rendering), deletes, then compaction
+//   4. expensive kinds: new cars, new paint (photo rendering), deletes, then a merge
 
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -142,7 +142,7 @@ console.log("   cars   job time   per car   changes/s   files written   publishe
 for (const size of [1, 10, 100, 1000, 10000]) {
   for (const id of sample(size)) event(id, "price_eur", 1000 + Math.floor(rand() * 90000));
   const { ms, s } = runJob();
-  const files = s.written.length + s.cardFiles + s.docFiles;
+  const files = s.written.length;
   console.log(`   ${String(size).padStart(6)} ${(ms / 1000).toFixed(2).padStart(8)} s ${(ms / size).toFixed(2).padStart(7)} ms ${n((size / ms) * 1000).padStart(10)} ${n(files).padStart(14)} ${kb(s.bytesGzip).padStart(11)}`);
 }
 
@@ -166,10 +166,23 @@ console.log("\n3. Realistic burst — 50,000 events on 5,000 cars (skewed: some 
   const { ms, s } = runJob();
   console.log(`   ingestion ${ingest.toFixed(1)} s (${n(50000 / ingest)} events/s)`);
   console.log(`   coalesced: ${n(s.touchedPairs)} (car, field) pairs → ${n(s.effectiveChanges)} effective on ${n(s.changedCars)} cars`);
-  console.log(`   job ${(ms / 1000).toFixed(2)} s → ${n((50000 / ms) * 1000)} events/s absorbed · ${n(s.written.length)} pages + ${n(s.cardFiles + s.docFiles)} card/doc files · ${kb(s.bytesGzip)}`);
+  console.log(`   job ${(ms / 1000).toFixed(2)} s → ${n((50000 / ms) * 1000)} events/s absorbed · ${n(s.written.length)} files · ${kb(s.bytesGzip)} (delta ${n(s.delta.cars)} cars, ${kb(s.delta.bytesGzip)})`);
 }
 
 console.log("\n4. Expensive kinds");
+{
+  const base = db.prepare("SELECT MAX(id) AS m FROM cars").get().m;
+  const template = getCar(allIds[0]);
+  const t0 = performance.now();
+  for (let i = 1; i <= 200; i++) {
+    const car = { ...template, id: base + i, listed_at: "2026-11-30", price_eur: 5000 + i * 37 };
+    db.prepare(`INSERT INTO cars (id, title, make, model, price_eur, status, listed_at, data, updated_at)
+      VALUES (@id, @title, @make, @model, @price_eur, @status, @listed_at, @data, @updated_at)`).run(row(car));
+    recordChange(db, { carId: car.id, op: "create", fields: Object.keys(car), before: {} });
+  }
+  const { ms, s } = runJob();
+  console.log(`   200 new cars (photo, page, sitemap, delta): ${(ms / 1000).toFixed(2)} s (${s.timings.photos.toFixed(0)} ms photos) → ${n((200 / ms) * 1000)} cars/s`);
+}
 {
   const ids = sample(100);
   for (const id of ids) event(id, "color", ["red", "blue", "green", "white"][Math.floor(rand() * 4)]);
@@ -185,8 +198,8 @@ console.log("\n4. Expensive kinds");
   const { ms } = runJob();
   console.log(`   500 deletes (page, photo, sitemap, cards, tombstones): ${(ms / 1000).toFixed(2)} s → ${n((500 / ms) * 1000)} deletes/s`);
   const t0 = performance.now();
-  const c = publisher.compact();
-  console.log(`   compaction of ${n(c.removed)} positions: ${((performance.now() - t0) / 1000).toFixed(2)} s, ${kb(c.bytesGzip)} republished`);
+  const c = publisher.merge();
+  console.log(`   merge (${n(c.foldedDelta)} delta cars + ${n(c.purgedTombstones)} tombstones → new base): ${((performance.now() - t0) / 1000).toFixed(2)} s, ${kb(c.indexBytesGzip)} index republished`);
 }
 
 db.close();

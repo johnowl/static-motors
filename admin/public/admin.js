@@ -208,14 +208,14 @@ function jobResult(j) {
   if (j.status === "failed") return `<span class="muted">${esc((j.error ?? "").split("\n")[0])}</span>`;
   if (!s) return "";
   if (j.kind === "full_build") return `${num.format(s.cars)} cars rebuilt`;
-  if (j.kind === "compact") return `${num.format(s.removed)} position(s) purged · ${s.files.length} files · ${kb(s.bytesGzip)}`;
+  if (j.kind === "merge" || j.kind === "compact") return `${num.format(s.foldedDelta)} delta car(s) + ${num.format(s.purgedTombstones)} tombstone(s) folded · ${kb(s.indexBytesGzip)} index`;
   const pages = s.written.length;
-  return `${pages} file${pages === 1 ? "" : "s"} written · ${s.unchanged} identical · ${kb(s.bytesGzip)}`;
+  return `${pages} file${pages === 1 ? "" : "s"} written · ${s.unchanged ?? 0} identical · ${kb(s.bytesGzip)}`;
 }
 
 function jobChanges(j) {
   if (j.kind === "full_build") return "everything";
-  if (j.kind === "compact") return "index bitmaps";
+  if (j.kind === "merge" || j.kind === "compact") return "index segments";
   const s = j.summary;
   const base = `${num.format(j.events)} event${j.events === 1 ? "" : "s"} · ${num.format(j.cars)} car${j.cars === 1 ? "" : "s"}`;
   if (!s) return base;
@@ -241,8 +241,10 @@ function jobDetail(j, items) {
     </tbody></table></div>`;
   let right;
   if (j.kind === "full_build") right = `<h4>Build log</h4><pre class="mono">${esc((s.log ?? []).join("\n"))}</pre>`;
-  else if (j.kind === "compact" && j.status === "finished") right = `<h4>Compaction</h4><dl class="kv">
-      <dt>Positions purged</dt><dd>${s.removed}</dd><dt>Files rewritten</dt><dd>${list(s.files)}</dd><dt>Published</dt><dd>${kb(s.bytesGzip)} gzip</dd></dl>`;
+  else if ((j.kind === "merge" || j.kind === "compact") && j.status === "finished") right = `<h4>Merge</h4><dl class="kv">
+      <dt>Cars in the new base</dt><dd>${num.format(s.cars)}</dd><dt>Delta cars folded</dt><dd>${s.foldedDelta}</dd>
+      <dt>Tombstones purged</dt><dd>${s.purgedTombstones}</dd><dt>Files rewritten</dt><dd>${num.format(s.files)}</dd>
+      <dt>Index published</dt><dd>${kb(s.indexBytesGzip)} gzip</dd></dl>`;
   else if (j.status === "finished") {
     right = `<h4>What happened</h4><dl class="kv">
       <dt>Touched → effective</dt><dd>${s.touchedPairs} (car, field) pairs → ${s.effectiveChanges} effective · ${s.vanishedPairs} vanished</dd>
@@ -251,11 +253,10 @@ function jobDetail(j, items) {
       <dt>Pages that read a change</dt><dd>${s.candidates}</dd>
       <dt>Written</dt><dd>${list(s.written.slice(0, 30))}${s.written.length > 30 ? ` +${s.written.length - 30}` : ""}</dd>
       <dt>Identical (skipped)</dt><dd>${s.unchanged}</dd>
-      <dt>Cards / docs files</dt><dd>${s.cardFiles} / ${s.docFiles}</dd>
+      <dt>Delta segment</dt><dd>${s.delta ? `${num.format(s.delta.cars)} car(s) · ${num.format(s.delta.tombstones)} tombstone(s) · ${kb(s.delta.bytesGzip)}` : "unchanged"}</dd>
       <dt>Published</dt><dd>${kb(s.bytesGzip)} gzip</dd>
-      <dt>Stale index parts</dt><dd>${list(s.staleParts)}</dd>
-      ${s.tombstones != null ? `<dt>Tombstones</dt><dd>${s.tombstones} removed position(s) hidden on the site</dd>` : ""}
-      <dt>Timings</dt><dd>coalesce ${dur(t.coalesce)} · photos ${dur(t.photos)} · pages ${dur(t.pages)} · listings ${dur(t.listings)}</dd>
+
+      <dt>Timings</dt><dd>coalesce ${dur(t.coalesce)} · photos ${dur(t.photos)} · pages ${dur(t.pages)} · index ${dur(t.index ?? t.listings ?? 0)}</dd>
     </dl>`;
   } else if (j.status === "failed") right = `<h4>Error</h4><pre class="mono">${esc(j.error)}</pre>`;
   else right = `<h4>Waiting</h4><p class="muted">Collecting changes. It runs ${QUIET / 1000}s after the last change, or at most ${MAXWAIT / 1000}s after the first one.</p>
@@ -282,7 +283,7 @@ async function loadJobs() {
   $("jobs").innerHTML = jobsData.jobs.map((j) => {
     const main = `<tr class="job" data-job="${j.id}">
       <td class="mono">#${j.id}</td>
-      <td>${{ full_build: "full build", compact: "compact" }[j.kind] ?? "update"}</td>
+      <td>${{ full_build: "full build", compact: "merge", merge: "merge" }[j.kind] ?? "update"}</td>
       <td><span class="badge ${j.status}">${j.status}</span></td>
       <td class="muted">${ago(j.created_at)}</td>
       <td>${jobChanges(j)}</td>
@@ -311,14 +312,16 @@ for (const b of document.querySelectorAll("[data-action]")) {
   b.addEventListener("click", async () => {
     const kind = b.dataset.action;
     const { id } = await api(`jobs/${kind}`, { method: "POST" });
-    toast(`${kind === "compact" ? "Compaction" : "Full rebuild"} queued as job #${id}`);
+    toast(`${kind === "merge" ? "Merge" : "Full rebuild"} queued as job #${id}`);
     show("jobs");
   });
 }
 
-function updateChrome({ counts, staleSince, holes }) {
-  $("holes").hidden = !holes?.pendingCompaction;
-  $("holes-count").textContent = holes?.pendingCompaction ?? 0;
+function updateChrome({ counts, staleSince, segments }) {
+  $("holes").hidden = !(segments?.deltaCars || segments?.tombstones);
+  $("seg-base").textContent = num.format(segments?.base ?? 0);
+  $("seg-delta").textContent = num.format(segments?.deltaCars ?? 0);
+  $("seg-tomb").textContent = num.format(segments?.tombstones ?? 0);
   const pending = (counts.waiting ?? 0) + (counts.running ?? 0);
   $("pending-count").hidden = pending === 0;
   $("pending-count").textContent = pending;
@@ -359,9 +362,10 @@ async function loadTree(id) {
           </ul></details></li>`).join("") || '<li class="leaf muted">no page yet (created after the last build)</li>'}
         </ul></details></li>
         <li><details open><summary><span class="kind">listing</span>files addressed by position</summary><ul>
-          ${t.listing ? `<li class="leaf">position <b>${num.format(t.listing.position)}</b>${t.listing.onHomePage ? " · on the home page" : ""}</li>
+          ${t.inDelta ? '<li class="leaf">in the <b>delta segment</b> (its base position, if any, is a tombstone)</li>' : ""}
+          ${t.listing && !t.inDelta ? `<li class="leaf">position <b>${num.format(t.listing.position)}</b>${t.listing.onHomePage ? " · on the home page" : ""}</li>
           <li class="leaf"><span class="mono">${esc(t.listing.cards)}</span> <span class="muted">← card fields:</span> ${chips(t.listing.cardFields)}</li>
-          <li class="leaf"><span class="mono">${esc(t.listing.docs)}</span> <span class="muted">← full record</span></li>` : '<li class="leaf muted">not in the listing until the next full build</li>'}
+          <li class="leaf"><span class="mono">${esc(t.listing.docs)}</span> <span class="muted">← full record</span></li>` : ""}
         </ul></details></li>
         <li><details open><summary><span class="kind">index</span>bitmap parts fed by its fields<span class="count">${t.indexParts.length}</span></summary><ul>
           ${t.indexParts.map((p) => `<li class="leaf"><span class="mono">${esc(p.part)}</span> <span class="muted">←</span> ${chips(p.fields, cardFields)}</li>`).join("")}

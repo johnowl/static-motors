@@ -571,9 +571,16 @@ figure.photo img { opacity: 1; }
     transition: transform 0.2s;
     display: flex;
     flex-direction: column;
+    /* the desktop sidebar uses align-self: start; on a fixed box inside a grid
+       that makes it as tall as its content instead of the screen — no scrolling */
+    align-self: stretch;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
   }
   .filters.open { transform: none; }
-  #filter-sections { flex: 1; overflow: auto; }
+  #filter-sections { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  body:has(.filters.open) { overflow: hidden; } /* the page behind does not scroll */
   .filters-close { display: block; }
   .filters-head #clear-all { margin-left: auto; margin-right: 12px; }
   .filters-foot { display: block; padding: 12px 16px; border-top: 1px solid var(--line); }

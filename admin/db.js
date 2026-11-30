@@ -42,6 +42,8 @@ export function openDb(file, seedJsonl) {
       PRIMARY KEY (job_id, car_id)
     );
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+    -- cars that live in the delta segment (added or changed since the base index)
+    CREATE TABLE IF NOT EXISTS delta (id INTEGER PRIMARY KEY);
   `);
 
   // A crash mid-job leaves it "running": put it back in the queue.

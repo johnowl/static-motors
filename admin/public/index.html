@@ -24,8 +24,8 @@
   </div>
 
   <div class="stale holes" id="holes" hidden>
-    <span><b id="holes-count"></b> removed car(s) are hidden from the site by the tombstone list but still have bits in the index files.</span>
-    <button class="small" data-action="compact">Compact indexes</button>
+    <span>Index segments: base <b id="seg-base"></b> · delta <b id="seg-delta"></b> car(s) · <b id="seg-tomb"></b> tombstone(s). Every change is already live; merging folds them into a fresh base.</span>
+    <button class="small" data-action="merge">Merge segments</button>
   </div>
 
   <main>
@@ -54,7 +54,7 @@
         <div class="counts" id="job-counts"></div>
         <span class="spacer"></span>
         <span class="muted" id="debounce"></span>
-        <button data-action="compact">Compact indexes</button>
+        <button data-action="merge">Merge segments</button>
         <button data-action="full-build">Queue full rebuild</button>
       </div>
       <table class="grid jobs">

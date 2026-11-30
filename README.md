@@ -32,7 +32,8 @@ into the site).
 |---|---|
 | Roaring bitmap (array + bitmap containers, delta-varint serialization) | `src/roaring.js` |
 | Build-time indexer (bitmaps per facet value, range buckets, sort permutations, doc chunks) | `src/indexer.js` |
-| Query engine (OR within a facet, AND across facets, facet counts, sorted pages) | `src/engine.js` |
+| Query engine (OR within a facet, AND across facets, facet counts, sorted pages, base + delta segments) | `src/engine.js` |
+| Delta segments and insertion ranks | `src/segments.js` |
 | Text normalization, tokenizer, typo distance (shared by build and browser) | `src/text.js` |
 | What is a facet / range / flag / sort / searchable / synonym | `schema/cars.json` |
 | Vanilla HTML/CSS/JS UI | `site/` |
@@ -84,17 +85,23 @@ after the first (`QUIET_MS`, `MAX_WAIT_MS`), or when forced with "Run now". It:
    and writes only those whose bytes changed (the home page is a query and is
    always re-evaluated),
 4. rewrites the affected `cards/` and `docs/` chunks,
-5. removed cars are cleaned up without a rebuild: page, photo, preview,
-   sitemap entry, card/doc rows and dependency edges go away, and a tombstone
-   bitmap (`data/index/deleted.bin`, listed in the manifest) makes the browser
-   subtract their positions from every result and count at once,
-6. records the bitmap index parts that are now stale; "Run full rebuild"
-   exports SQLite and rebuilds everything.
+5. updates the index through **segments**, the way Lucene does: the base
+   index files stay immutable (and cached by browsers); cars added or changed
+   since then live in a small **delta segment** (`data/delta/<version>.json`
+   plus its cards), and base positions that are gone or superseded are
+   **tombstones** (`data/index/deleted.bin`). The browser combines them at
+   query time — facet bitmaps are base ∪ delta, counts add up, ranges filter
+   the delta's values directly, and for every sort each delta car carries its
+   insertion rank in the base order, so two sorted streams are interleaved
+   without knowing the base values. A change is visible in filters, counts,
+   sorting and search as soon as its job finishes (a few hundred ms).
+6. removed cars also lose page, photo, preview, sitemap entry and dependency
+   edges.
 
-"Compact indexes" removes tombstoned positions from every bitmap file
-(`andNot`) in well under a second, without re-rendering pages; positions stay
-as holes (nothing is renumbered) until the next full build. Deleting one car or
-hundreds costs the same compaction, so it is meant to run in batches.
+"Merge segments" folds the delta and the tombstones into a fresh base index
+built from SQLite (index, cards and docs files; ~3 s for 100,000 cars) without
+re-rendering pages. "Run full rebuild" is only needed for template or code
+changes.
 
 Tabs: **Vehicles** (CRUD), **Jobs** (pending on top: waiting → running →
 finished, with the coalesced outbox and what was written), **Dependencies**

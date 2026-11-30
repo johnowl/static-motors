@@ -5,7 +5,7 @@
 //   2. index/core.bin (facet bitmaps) downloads in the background.
 //   3. range/sort files are fetched only when a range filter or sort needs them.
 
-import { CatalogEngine } from "./lib/engine.js";
+import { CatalogEngine, mergeDeltaIntoManifest } from "./lib/engine.js";
 import { PAINT } from "./lib/car-art.js";
 import { thumbHashToDataURL } from "./lib/thumbhash.js";
 import { cardHtml } from "./lib/card.js";
@@ -64,11 +64,21 @@ function loadChunked({ path, chunkSize }, ids, decode = (row) => row) {
   });
 }
 
-// Result cards: compact positional rows (only what a card shows).
-function loadCards(ids) {
+// Result cards: compact positional rows (only what a card shows). Positions
+// past the base index belong to the delta segment, which has its own chunks.
+async function loadCards(ids) {
   if (!manifest.cards) return loadDocs(ids);
   const { fields } = manifest.cards;
-  return loadChunked(manifest.cards, ids, (row) => Object.fromEntries(fields.map((f, i) => [f, row[i]])));
+  const decode = (row) => Object.fromEntries(fields.map((f, i) => [f, row[i]]));
+  const n = manifest.count;
+  const baseIds = ids.filter((id) => id < n);
+  const deltaIds = ids.filter((id) => id >= n).map((id) => id - n);
+  const [fromBase, fromDelta] = await Promise.all([
+    loadChunked(manifest.cards, baseIds, decode),
+    deltaIds.length ? loadChunked(manifest.delta.cards, deltaIds, decode) : [],
+  ]);
+  const found = new Map([...baseIds.map((id, i) => [id, fromBase[i]]), ...deltaIds.map((d, i) => [d + n, fromDelta[i]])]);
+  return ids.map((id) => found.get(id));
 }
 
 // Full records: only fetched when a car is opened.
@@ -654,7 +664,7 @@ async function update({ push = true } = {}) {
   let result;
   if (!engine && listing) {
     result = { total: listing.total, counts: null, flagCounts: null, stats: null };
-  } else if (!engine && unfiltered && !manifest.deleted?.count) {
+  } else if (!engine && unfiltered && !manifest.deleted?.count && !manifest.delta?.count) {
     // Doc ids are ordered newest-first, so this page needs no index at all.
     const start = state.page * manifest.pageSize;
     const ids = [];
@@ -726,10 +736,15 @@ function openHow() {
 // ------------------------------------------------------------------ boot
 
 // Positions in the index minus cars removed since the last full build.
-const liveCount = () => manifest.count - (manifest.deleted?.count ?? 0);
+const liveCount = () => manifest.count + (manifest.delta?.count ?? 0) - (manifest.deleted?.count ?? 0);
+let delta = null; // segment with cars added or changed since the base index
 
 async function boot() {
   manifest = await fetchJson("manifest.json");
+  if (manifest.delta?.count) {
+    delta = await fetchJson(manifest.delta.file);
+    mergeDeltaIntoManifest(manifest, delta); // new facet values (e.g. a new make) appear in the sidebar
+  }
   for (const f of manifest.facets) {
     facetByField.set(f.field, f);
     labels.set(f.field, new Map(f.values.map((v) => [f.parent ? v.key.split("|")[1] : v.key, v.label])));
@@ -772,7 +787,7 @@ async function boot() {
   // Cars removed since the last full build ("tombstones") are subtracted from every result.
   const deleted = manifest.deleted?.count ? fetchBuffer(`${manifest.deleted.file}?v=${manifest.deleted.version}`) : null;
   corePromise = Promise.all([fetchBuffer(manifest.core.file), deleted]).then(([buf, removed]) => {
-    engine = new CatalogEngine(manifest, buf, removed);
+    engine = new CatalogEngine(manifest, buf, removed, delta);
   });
   window.addEventListener("popstate", () => {
     state = readUrl();

@@ -18,27 +18,64 @@ import { editDistance, indexTokens, keyTokens, maxEdits, queryTokens } from "./t
 const NULL = 0xffffffff;
 const now = () => globalThis.performance.now();
 
+/**
+ * Folds a delta segment's new facet values and counts into a manifest (in
+ * place, once), so the UI can list values that only exist in the delta (a
+ * make that appeared after the last build) before the index is loaded.
+ */
+export function mergeDeltaIntoManifest(manifest, delta) {
+  if (!delta || manifest.mergedDelta === delta.version) return manifest;
+  for (const f of manifest.facets) {
+    for (const v of delta.newValues?.[f.field] ?? []) {
+      if (!f.values.some((x) => x.key === v.key)) f.values.push({ ...v, count: 0 });
+    }
+    const positions = delta.facets?.[f.field] ?? {};
+    for (const v of f.values) v.count += positions[v.key]?.length ?? 0;
+  }
+  for (const f of manifest.flags) f.count += delta.flags?.[f.field]?.length ?? 0;
+  manifest.mergedDelta = delta.version;
+  return manifest;
+}
+
 export class CatalogEngine {
   /**
    * deletedBuffer (optional): serialized bitmap of doc positions removed since
    * the last full build ("tombstones"). Removed cars may still have bits in the
    * index files until they are compacted, so every result subtracts this set.
    */
-  constructor(manifest, coreBuffer, deletedBuffer = null) {
+  /**
+   * delta (optional): a delta segment (see src/segments.js) — cars added or
+   * changed since the base index was built, at positions base…base+count-1.
+   */
+  constructor(manifest, coreBuffer, deletedBuffer = null, delta = null) {
+    mergeDeltaIntoManifest(manifest, delta);
     this.manifest = manifest;
-    this.count = manifest.count;
+    this.base = manifest.count; // positions in the base index files
+    this.delta = delta?.count ? delta : null;
+    this.count = this.base + (this.delta?.count ?? 0);
     this.pageSize = manifest.pageSize;
+    this.deltaKeyCache = new Map();
     this.deleted = deletedBuffer ? RoaringBitmap.deserialize(deletedBuffer, 0) : null;
     if (this.deleted?.isEmpty()) this.deleted = null;
-    this.all = RoaringBitmap.range(manifest.count);
+    this.all = RoaringBitmap.range(this.count);
     if (this.deleted) this.all = this.all.andNot(this.deleted);
 
+    // base bitmap ∪ delta positions (values new in the delta have no base bitmap)
+    const withDelta = (bitmap, positions) => (positions?.length ? bitmap.or(RoaringBitmap.fromSorted(positions)) : bitmap);
     this.facets = manifest.facets.map((f) => {
-      const values = f.values.map((v) => ({ ...v, bitmap: RoaringBitmap.deserialize(coreBuffer, v.off) }));
+      const delta = this.delta?.facets?.[f.field] ?? {};
+      const values = f.values.map((v) => {
+        const base = v.off === undefined ? new RoaringBitmap() : RoaringBitmap.deserialize(coreBuffer, v.off);
+        const bitmap = withDelta(base, delta[v.key]);
+        return { ...v, bitmap, count: this.delta ? bitmap.size : v.count };
+      });
       return { ...f, values, byKey: new Map(values.map((v) => [v.key, v])) };
     });
     this.facetByField = new Map(this.facets.map((f) => [f.field, f]));
-    this.flags = manifest.flags.map((f) => ({ ...f, bitmap: RoaringBitmap.deserialize(coreBuffer, f.off) }));
+    this.flags = manifest.flags.map((f) => {
+      const bitmap = withDelta(RoaringBitmap.deserialize(coreBuffer, f.off), this.delta?.flags?.[f.field]);
+      return { ...f, bitmap, count: this.delta ? bitmap.size : f.count };
+    });
     // Unfiltered counts come precomputed from the manifest; discount removed cars once.
     const live = (item) => (item.liveCount = this.deleted ? item.count - this.deleted.andCardinality(item.bitmap) : item.count);
     for (const f of this.facets) f.values.forEach(live);
@@ -80,7 +117,8 @@ export class CatalogEngine {
 
   attachSearch(buffer) {
     const len = new DataView(buffer).getUint32(0, true);
-    const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, len)));
+    let meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, len)));
+    if (this.delta?.search) meta = this.mergeDeltaTerms(meta);
     const aliasesOf = new Map(); // target -> [alias]
     for (const [alias, target] of Object.entries(meta.synonyms)) {
       if (!aliasesOf.has(target)) aliasesOf.set(target, []);
@@ -111,6 +149,27 @@ export class CatalogEngine {
     };
   }
 
+  /** Adds the delta's words to the vocabulary (kept sorted for prefix search). */
+  mergeDeltaTerms(meta) {
+    const extra = new Map(Object.entries(this.delta.search));
+    for (const [alias, target] of Object.entries(meta.synonyms)) {
+      if (!extra.has(target)) continue;
+      const merged = new Set([...(extra.get(alias) ?? []), ...extra.get(target)]);
+      extra.set(alias, [...merged].sort((a, b) => a - b));
+    }
+    const at = new Map(meta.terms.map((t, i) => [t, i]));
+    const terms = [...new Set([...meta.terms, ...extra.keys()])].sort();
+    const pick = (t, list, none) => (at.has(t) ? list[at.get(t)] : none);
+    return {
+      ...meta,
+      terms,
+      refs: terms.map((t) => pick(t, meta.refs, [])),
+      posts: terms.map((t) => pick(t, meta.posts, -1)),
+      counts: terms.map((t) => pick(t, meta.counts, 0) + (extra.get(t)?.length ?? 0)),
+      extras: terms.map((t) => extra.get(t) ?? null),
+    };
+  }
+
   // ------------------------------------------------------------- search
 
   /** Bitmap of one vocabulary term: OR of its facet values and its postings. */
@@ -122,6 +181,7 @@ export class CatalogEngine {
       const refs = s.refs[i];
       for (let k = 0; k < refs.length; k += 2) parts.push(this.facets[refs[k]].values[refs[k + 1]].bitmap);
       if (s.posts[i] >= 0) parts.push(RoaringBitmap.deserialize(s.buffer, s.base + s.posts[i]));
+      if (s.extras?.[i]) parts.push(RoaringBitmap.fromSorted(s.extras[i]));
       bm = RoaringBitmap.orMany(parts);
       s.cache.set(i, bm);
     }
@@ -248,14 +308,14 @@ export class CatalogEngine {
 
   attachRange(field, buffer) {
     const r = this.ranges.get(field);
-    r.column = new Uint32Array(buffer, r.columnOff, this.count);
+    r.column = new Uint32Array(buffer, r.columnOff, this.base);
     r.buckets = r.buckets.map((b) => ({ ...b, bitmap: RoaringBitmap.deserialize(buffer, b.off) }));
     r.loaded = true;
   }
 
   attachSort(field, buffer) {
-    const perm = new Uint32Array(buffer, 0, this.count);
-    const rank = new Uint32Array(this.count);
+    const perm = new Uint32Array(buffer, 0, this.base);
+    const rank = new Uint32Array(this.base);
     for (let i = 0; i < perm.length; i++) rank[perm[i]] = i;
     this.sortData.set(field, { perm, rank });
   }
@@ -304,6 +364,12 @@ export class CatalogEngine {
         const v = col[id];
         if (v >= min && v <= max) ids.push(id);
       });
+      if (ids.length) parts.push(RoaringBitmap.fromSorted(ids));
+    }
+    const values = this.delta?.ranges?.[field];
+    if (values) {
+      const ids = [];
+      values.forEach((v, i) => v !== null && v >= min && v <= max && ids.push(this.base + i));
       if (ids.length) parts.push(RoaringBitmap.fromSorted(ids));
     }
     return RoaringBitmap.orMany(parts);
@@ -414,35 +480,74 @@ export class CatalogEngine {
     const total = result.size;
     if (offset >= total) return [];
     const sort = this.sorts.get(sortKey);
-    if (!sort?.field) return result.slice(offset, limit); // ids are already newest-first
+    const field = sort?.field ?? null;
+    const deltaOrder = this.delta?.sorts?.[field ?? "newest"] ?? null;
+    if (!field && !deltaOrder) return result.slice(offset, limit); // base ids are already newest-first
 
-    const data = this.sortData.get(sort.field);
-    if (!data) throw new Error(`sort "${sortKey}" is not loaded`);
-    const { perm, rank } = data;
-    const desc = sort.dir === "desc";
+    let perm = null;
+    let rank = null;
+    if (field) {
+      const data = this.sortData.get(field);
+      if (!data) throw new Error(`sort "${sortKey}" is not loaded`);
+      ({ perm, rank } = data);
+    }
+    const baseAt = perm ? (i) => perm[i] : (i) => i; // "newest": base order is position order
+    const baseRank = rank ? (id) => rank[id] : (id) => id;
+    const desc = sort?.dir === "desc";
+    const n = this.base;
     const end = Math.min(total, offset + limit);
 
-    // Small result: sort the ranks of the matching ids (k log k).
+    // Small result: sort the matching ids by their place in the merged order.
+    // Base id → 2·rank+1; delta id inserted before base rank r → 2·r + (k / (m+1)).
     if (total <= this.count / 16) {
+      const keyOf = this.deltaKeys(field ?? "newest");
       const ids = result.toArray();
-      const ranks = new Uint32Array(ids.length);
-      for (let i = 0; i < ids.length; i++) ranks[i] = rank[ids[i]];
-      ranks.sort();
+      const keys = new Float64Array(ids.length);
+      for (let i = 0; i < ids.length; i++) keys[i] = ids[i] < n ? baseRank(ids[i]) * 2 + 1 : keyOf.get(ids[i]);
+      const order = Uint32Array.from(ids.keys()).sort((a, b) => keys[a] - keys[b]);
       const out = [];
-      for (let k = offset; k < end; k++) out.push(perm[desc ? ranks[total - 1 - k] : ranks[k]]);
+      for (let k = offset; k < end; k++) out.push(ids[order[desc ? total - 1 - k : k]]);
       return out;
     }
 
-    // Large result: walk the permutation and keep the ids that match.
+    // Large result: walk the base order, interleaving delta cars at their ranks.
+    const ds = deltaOrder ?? [];
     const out = [];
     let skip = offset;
-    const n = perm.length;
-    for (let i = 0; i < n && out.length < limit; i++) {
-      const id = perm[desc ? n - 1 - i : i];
-      if (!result.has(id)) continue;
-      if (skip > 0) skip--;
-      else out.push(id);
+    const take = (id) => {
+      if (!result.has(id)) return false;
+      if (skip > 0) {
+        skip--;
+        return false;
+      }
+      out.push(id);
+      return out.length >= limit;
+    };
+    if (!desc) {
+      let j = 0;
+      for (let i = 0; i < n; i++) {
+        while (j < ds.length && ds[j][1] <= i) if (take(ds[j++][0])) return out;
+        if (take(baseAt(i))) return out;
+      }
+      while (j < ds.length) if (take(ds[j++][0])) return out;
+    } else {
+      let j = ds.length - 1;
+      for (let i = n - 1; i >= 0; i--) {
+        while (j >= 0 && ds[j][1] > i) if (take(ds[j--][0])) return out;
+        if (take(baseAt(i))) return out;
+      }
+      while (j >= 0) if (take(ds[j--][0])) return out;
     }
     return out;
+  }
+
+  /** Merge keys of delta positions for one order (see page()). */
+  deltaKeys(order) {
+    if (!this.deltaKeyCache.has(order)) {
+      const ds = this.delta?.sorts?.[order] ?? [];
+      const m = ds.length + 1;
+      this.deltaKeyCache.set(order, new Map(ds.map(([p, r], k) => [p, r * 2 + k / m])));
+    }
+    return this.deltaKeyCache.get(order);
   }
 }

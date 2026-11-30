@@ -3,36 +3,43 @@
 // Scheduling (debounce with a ceiling, as in an audio compressor's attack/release):
 //   an update job collects changes while "waiting"; it runs when no change
 //   arrived for QUIET ms, or when it has been open for MAX_WAIT ms, or when
-//   forced from the panel. Full builds run as soon as they reach the queue head.
+//   forced from the panel. Merges and full builds run when they reach the head.
+//
+// The search index is a log-structured pair (like Lucene's segments):
+//   base index   immutable files from the last full build or merge
+//   delta        a small segment with every car added or changed since then
+//   tombstones   base positions that are gone (deleted, or superseded by the delta)
+// The browser combines them at query time, so every change is visible in
+// filters, counts, sorting and search as soon as its job finishes.
 //
 // An update job:
 //   1. coalesces its outbox (only fields whose final value differs from the
 //      value before the job started count — 10 → 20 → 10 is a no-op)
 //   2. renders photos for new cars, or for cars whose colour/body changed
 //   3. asks the dependency index which pages read a changed field, re-renders
-//      them, and writes only those whose bytes changed (hash early cutoff)
-//   4. rewrites the affected cards/docs chunks so listings show new values
-//   5. removed cars: publishes a tombstone bitmap the site subtracts from every
-//      result (so they vanish at once), deletes photo, sitemap entry, card/doc
-//      rows and dependency edges — no rebuild needed
-//   6. records the bitmap index parts that are now stale (patched by a full build)
+//      them, and writes only those whose bytes changed (hash early cutoff);
+//      the home page (a query, "newest listings") is always re-evaluated
+//   4. removed cars lose page, photo, preview, sitemap entry and dependency edges
+//   5. rebuilds the delta segment and the tombstones (a few KB) and points the
+//      manifest at them
 //
-// A "compact" job later removes tombstoned positions from every bitmap file
-// (andNot) without re-rendering pages; positions stay as holes until a full build.
+// A merge job folds delta and tombstones back into a fresh base index (index
+// files only — pages are untouched) when the delta grows.
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { createRenderer } from "../src/render.js";
 import { DepsIndex, hashOf } from "../src/deps.js";
 import { RoaringBitmap } from "../src/roaring.js";
-import { BlobWriter } from "../src/indexer.js";
-import { partsFor } from "../src/impact.js";
+import { buildIndex } from "../src/indexer.js";
+import { baseSortState, buildDelta } from "../src/segments.js";
 import { loadThumbs, siteData } from "../scripts/data.js";
-import { getMeta, row, setMeta } from "./db.js";
+import { row, setMeta } from "./db.js";
 
 const PHOTO_FIELDS = new Set(["color", "body_type"]); // the synthetic photo is drawn from these
+const newestFirst = (a, b) => (a.listed_at !== b.listed_at ? (a.listed_at < b.listed_at ? 1 : -1) : b.id - a.id);
 
 export class Publisher {
   constructor({ db, schema, out = "dist", stateDir = "state", siteUrl = "http://localhost:4173", quietMs = 3000, maxWaitMs = 20000 }) {
@@ -41,7 +48,7 @@ export class Publisher {
     this.reload();
   }
 
-  /** (Re)loads what the last full build produced. */
+  /** (Re)loads what the last full build or merge produced. */
   reload() {
     this.manifest = JSON.parse(readFileSync(join(this.out, "data/manifest.json"), "utf8"));
     this.deps = DepsIndex.load(join(this.stateDir, "deps"));
@@ -51,6 +58,23 @@ export class Publisher {
       : this.db.prepare("SELECT id FROM cars ORDER BY listed_at DESC, id DESC").all().map((r) => r.id);
     this.position = new Map(this.docOrder.map((id, i) => [id, i]));
     this.thumbs = loadThumbs(this.schema);
+    this.baseSort = this.loadBaseSort();
+  }
+
+  /** Base values in each sort order (written by the build and by merges). */
+  loadBaseSort() {
+    const file = join(this.stateDir, "base-sort.json");
+    if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
+    // Older builds: rebuild it from the docs chunks, which hold the base records.
+    const { path, chunkSize, chunks } = this.manifest.docs;
+    const records = [];
+    for (let c = 0; c < chunks; c++) {
+      const rows = JSON.parse(readFileSync(join(this.out, "data", `${path}${c}.json`), "utf8"));
+      rows.forEach((r, i) => (records[c * chunkSize + i] = r ?? {}));
+    }
+    const state = baseSortState(records.slice(0, this.manifest.count), this.schema);
+    writeFileSync(file, JSON.stringify(state));
+    return state;
   }
 
   car(id) {
@@ -68,7 +92,7 @@ export class Publisher {
     return this;
   }
 
-  /** Seconds until a waiting update job runs (for the panel). */
+  /** Milliseconds until a waiting update job runs (for the panel). */
   eta(job, now = Date.now()) {
     if (job.status !== "waiting") return null;
     if (job.kind !== "update" || job.force) return 0;
@@ -87,7 +111,7 @@ export class Publisher {
     this.db.prepare("UPDATE jobs SET status = 'running', started_at = ? WHERE id = ?").run(started, job.id);
     try {
       const summary = job.kind === "full_build" ? await this.fullBuild(job)
-        : job.kind === "compact" ? this.compact(job)
+        : job.kind === "merge" || job.kind === "compact" ? this.merge(job)
         : this.update(job);
       summary.ms = Date.now() - started;
       this.db.prepare("UPDATE jobs SET status = 'finished', finished_at = ?, summary = ? WHERE id = ?").run(Date.now(), JSON.stringify(summary), job.id);
@@ -110,7 +134,6 @@ export class Publisher {
     const photos = [];
     let touchedPairs = 0;
     let vanishedPairs = 0;
-    const stale = new Set();
 
     for (const item of items) {
       if (item.op === "noop") continue;
@@ -123,7 +146,6 @@ export class Publisher {
       if (item.op === "create" || !this.deps.byPath.has(`car/${car.id}.html`)) {
         created.push(car);
         if (!existsSync(this.photoPath(car.id))) photos.push(car);
-        stale.add("all index parts (add the car)");
         continue;
       }
       const fields = JSON.parse(item.fields);
@@ -136,7 +158,6 @@ export class Publisher {
         photos.push(car);
         effective.push("thumb");
       }
-      for (const f of effective) for (const p of partsFor(this.schema, f)) stale.add(p);
       if (effective.length) changes.push({ id: car.id, entity: `car:${car.id}`, fields: effective });
     }
     const t1 = performance.now();
@@ -162,6 +183,7 @@ export class Publisher {
       bytes += gzipSync(page.html).length;
       written.push(path);
     };
+    const withPages = this.manifest.pages !== false;
 
     // pages that read a changed field
     const affected = this.deps.affected(changes);
@@ -173,7 +195,7 @@ export class Publisher {
       if (car) publish(outputId, path, renderer.renderCar(car));
     });
     // new cars get a page and a node in the dependency index
-    for (const car of created) {
+    for (const car of withPages ? created : []) {
       const path = `car/${car.id}.html`;
       const page = renderer.renderCar(car);
       const outputId = this.deps.byPath.get(path) ?? this.deps.appendOutput(path, "car", "");
@@ -195,6 +217,7 @@ export class Publisher {
       this.removePhotos(deleted);
       written.push(...this.removeFromSitemaps(deleted));
     }
+    if (created.length && withPages) written.push(...this.addToSitemap(created));
     // the home page depends on a *query* (newest listings), not only on fields:
     // it is re-evaluated on every job and published only if its bytes changed
     const homeId = this.deps.byPath.get("index.html");
@@ -205,27 +228,24 @@ export class Publisher {
     this.deps.replaceReads(rereads);
     const t3 = performance.now();
 
-    // cards and docs chunks of cars that already have a position in the listing
-    const cardChunks = new Set();
-    const docChunks = new Set();
-    for (const id of [...changes.map((c) => c.id), ...deleted]) {
-      const pos = this.position.get(id);
-      if (pos === undefined) continue;
-      if (this.manifest.cards) cardChunks.add(Math.floor(pos / this.manifest.cards.chunkSize));
-      docChunks.add(Math.floor(pos / this.manifest.docs.chunkSize));
-    }
-    for (const c of cardChunks) bytes += this.rewriteChunk(this.manifest.cards, c, (car) => this.manifest.cards.fields.map((f) => car[f] ?? null));
-    for (const c of docChunks) bytes += this.rewriteChunk(this.manifest.docs, c, (car) => car);
-    let tombstones = null;
-    if (deleted.some((id) => this.position.has(id))) {
-      tombstones = this.publishTombstones();
-      bytes += tombstones.bytes;
-      written.push(this.manifest.deleted.file, "manifest.json");
+    // the index: cars added or changed join the delta segment; their base
+    // positions (and those of removed cars) become tombstones
+    const enter = this.db.prepare("INSERT OR IGNORE INTO delta (id) VALUES (?)");
+    const leave = this.db.prepare("DELETE FROM delta WHERE id = ?");
+    this.db.transaction(() => {
+      for (const c of changes) enter.run(c.id);
+      for (const c of created) enter.run(c.id);
+      for (const id of deleted) leave.run(id);
+    })();
+    let segments = null;
+    if (changes.length || created.length || deleted.length) {
+      segments = this.publishSegments();
+      bytes += segments.bytes;
+      written.push(...segments.files);
     }
     this.deps.save(join(this.stateDir, "deps"));
     const t4 = performance.now();
 
-    if (stale.size && !getMeta(this.db, "index_stale_since")) setMeta(this.db, "index_stale_since", job.id);
     return {
       events: job.events,
       cars: items.length,
@@ -239,12 +259,9 @@ export class Publisher {
       candidates: affected.size,
       written,
       unchanged,
-      cardFiles: cardChunks.size,
-      docFiles: docChunks.size,
       bytesGzip: bytes,
-      staleParts: [...stale],
-      tombstones: tombstones?.count ?? null,
-      timings: { coalesce: t1 - t0, photos: t2 - t1, pages: t3 - t2, listings: t4 - t3 },
+      delta: segments ? { cars: segments.deltaCars, tombstones: segments.tombstones, bytesGzip: segments.bytes } : null,
+      timings: { coalesce: t1 - t0, photos: t2 - t1, pages: t3 - t2, index: t4 - t3 },
     };
   }
 
@@ -260,46 +277,107 @@ export class Publisher {
     this.thumbs = loadThumbs(this.schema);
   }
 
-  /** Rewrites one chunk file with fresh rows for the cars still in the database. */
-  rewriteChunk({ path, chunkSize }, chunk, toRow) {
-    const file = join(this.out, "data", `${path}${chunk}.json`);
-    const rows = JSON.parse(readFileSync(file, "utf8"));
-    const ids = this.docOrder.slice(chunk * chunkSize, (chunk + 1) * chunkSize);
-    ids.forEach((id, i) => {
-      const car = this.car(id);
-      rows[i] = car ? toRow(car) : null; // removed car: the slot stays, empty (its position is a hole)
-    });
-    const json = JSON.stringify(rows);
-    writeFileSync(file, json);
-    return gzipSync(json).length;
-  }
+  // --------------------------------------------------------- segments
 
-  // ----------------------------------------------------- removed cars
-
-  /** Positions (in the last full build) whose car is no longer in the database. */
-  holes() {
+  /** Base positions whose car is gone or lives in the delta now. */
+  tombstones() {
     const alive = new Set(this.db.prepare("SELECT id FROM cars").all().map((r) => r.id));
+    const inDelta = new Set(this.db.prepare("SELECT id FROM delta").all().map((r) => r.id));
     const positions = [];
     this.docOrder.forEach((id, pos) => {
-      if (!alive.has(id)) positions.push(pos);
+      if (!alive.has(id) || inDelta.has(id)) positions.push(pos);
     });
     return RoaringBitmap.fromSorted(positions);
   }
 
-  /** Writes the tombstone bitmap and points the manifest at it. */
-  publishTombstones() {
-    const bitmap = this.holes();
-    const bytes = bitmap.serialize();
-    const file = "index/deleted.bin";
-    writeFileSync(join(this.out, "data", file), bytes);
-    this.manifest.deleted = { file, count: bitmap.size, version: hashOf(bytes) };
-    this.writeManifest();
-    return { count: bitmap.size, bytes: bytes.length };
+  /** Writes the delta segment, its cards and the tombstones; updates the manifest. */
+  publishSegments() {
+    const dataDir = join(this.out, "data");
+    const files = [];
+    let bytes = 0;
+    const write = (file, content) => {
+      mkdirSync(dirname(join(dataDir, file)), { recursive: true });
+      writeFileSync(join(dataDir, file), content);
+      files.push(file);
+      bytes += gzipSync(content).length;
+    };
+
+    const cars = this.db.prepare("SELECT id FROM delta").all().map((r) => this.car(r.id)).filter(Boolean);
+    if (cars.length) {
+      const { segment, cardChunks } = buildDelta(cars, this.schema, this.manifest, this.baseSort);
+      const version = hashOf(JSON.stringify(segment));
+      segment.version = version;
+      write(`delta/${version}.json`, JSON.stringify(segment));
+      cardChunks.forEach((rows, k) => write(`delta/${version}/cards/${k}.json`, JSON.stringify(rows)));
+      this.manifest.delta = {
+        version, count: segment.count, file: `delta/${version}.json`,
+        cards: { path: `delta/${version}/cards/`, chunkSize: this.manifest.cards.chunkSize },
+      };
+    } else {
+      this.manifest.delta = null;
+    }
+    this.pruneDeltas();
+
+    const holes = this.tombstones();
+    if (holes.size) {
+      const tomb = holes.serialize();
+      write("index/deleted.bin", tomb);
+      this.manifest.deleted = { file: "index/deleted.bin", count: holes.size, version: hashOf(tomb) };
+    } else {
+      delete this.manifest.deleted;
+    }
+    write("manifest.json", JSON.stringify(this.manifest));
+    return { files, bytes, deltaCars: cars.length, tombstones: holes.size };
   }
 
-  writeManifest() {
-    writeFileSync(join(this.out, "data/manifest.json"), JSON.stringify(this.manifest));
+  /** Keeps the current and the previous delta (visitors mid-session may still use it). */
+  pruneDeltas() {
+    const dir = join(this.out, "data/delta");
+    if (!existsSync(dir)) return;
+    const keep = new Set([this.manifest.delta?.version, this.previousDelta].filter(Boolean));
+    for (const name of readdirSync(dir)) {
+      if (!keep.has(name.replace(/\.json$/, ""))) rmSync(join(dir, name), { recursive: true, force: true });
+    }
+    this.previousDelta = this.manifest.delta?.version ?? null;
   }
+
+  // ------------------------------------------------------------ merge
+  // Folds delta and tombstones into a fresh base index built from SQLite.
+  // Index, cards and docs files are rewritten (positions are renumbered);
+  // pages, photos and the dependency index stay as they are.
+
+  merge() {
+    const t0 = performance.now();
+    const records = this.db.prepare("SELECT data FROM cars").all().map((r) => {
+      const car = JSON.parse(r.data);
+      car.thumb = this.thumbs.get(car.id) ?? null;
+      return car;
+    }).sort(newestFirst);
+    const before = { delta: this.manifest.delta?.count ?? 0, tombstones: this.manifest.deleted?.count ?? 0 };
+    const schema = { ...this.schema, pages: this.manifest.pages !== false };
+    const { files } = buildIndex(records, schema);
+    const dataDir = join(this.out, "data");
+    rmSync(join(dataDir, "delta"), { recursive: true, force: true });
+    rmSync(join(dataDir, "index/deleted.bin"), { force: true });
+    let indexBytes = 0;
+    let written = 0;
+    for (const [path, content] of Object.entries(files)) {
+      if (!schema.pages && path.startsWith("docs/")) continue;
+      const target = join(dataDir, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content);
+      written++;
+      if (!path.startsWith("cards/") && !path.startsWith("docs/")) indexBytes += gzipSync(content).length;
+    }
+    writeFileSync(join(this.stateDir, "doc-order.json"), JSON.stringify(records.map((r) => r.id)));
+    writeFileSync(join(this.stateDir, "base-sort.json"), JSON.stringify(baseSortState(records, this.schema)));
+    this.db.prepare("DELETE FROM delta").run();
+    this.previousDelta = null;
+    this.reload();
+    return { cars: records.length, foldedDelta: before.delta, purgedTombstones: before.tombstones, files: written, indexBytesGzip: indexBytes, mergeMs: performance.now() - t0 };
+  }
+
+  // ---------------------------------------------------- removed cars
 
   removePhotos(ids) {
     for (const id of ids) rmSync(this.photoPath(id), { force: true });
@@ -311,10 +389,13 @@ export class Publisher {
     this.thumbs = loadThumbs(this.schema);
   }
 
+  sitemaps() {
+    return readdirSync(this.out).filter((f) => /^sitemap-\d+\.xml$/.test(f)).sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
+  }
+
   removeFromSitemaps(ids) {
     const changed = [];
-    const files = readdirSync(this.out).filter((f) => /^sitemap-\d+\.xml$/.test(f));
-    for (const f of files) {
+    for (const f of this.sitemaps()) {
       const path = join(this.out, f);
       let xml = readFileSync(path, "utf8");
       const before = xml.length;
@@ -327,105 +408,14 @@ export class Publisher {
     return changed;
   }
 
-  // -------------------------------------------------------- compact job
-  // Removes tombstoned positions from every bitmap file. Pages are untouched;
-  // sort permutations stay valid (removed positions are never in a result).
-
-  compact() {
-    const m = this.manifest;
-    const holes = this.holes();
-    if (holes.isEmpty()) return { removed: 0, files: [], bytesGzip: 0 };
-    const dataDir = join(this.out, "data");
-    const read = (file) => {
-      const b = readFileSync(join(dataDir, file));
-      return b.buffer.slice(b.byteOffset, b.byteOffset + b.length);
-    };
-    const files = [];
-    let bytesGzip = 0;
-    const write = (file, bytes) => {
-      writeFileSync(join(dataDir, file), bytes);
-      files.push(file);
-      bytesGzip += gzipSync(bytes).length;
-    };
-
-    // facets and flags (core.bin)
-    const core = read(m.core.file);
-    const blob = new BlobWriter();
-    const fresh = []; // [facetIndex][valueIndex] → compacted bitmap, reused by search
-    m.facets.forEach((f, fi) => {
-      fresh[fi] = f.values.map((v) => {
-        const bm = RoaringBitmap.deserialize(core, v.off).andNot(holes);
-        v.off = blob.add(bm.serialize());
-        v.count = bm.size;
-        return bm;
-      });
-    });
-    for (const f of m.flags) {
-      const bm = RoaringBitmap.deserialize(core, f.off).andNot(holes);
-      f.off = blob.add(bm.serialize());
-      f.count = bm.size;
-    }
-    const coreBytes = blob.toBytes();
-    write(m.core.file, coreBytes);
-    m.core.bytes = coreBytes.length;
-
-    // ranges: column value becomes NULL, bucket bitmaps lose the positions
-    const NULL = 0xffffffff;
-    for (const r of m.ranges) {
-      const buf = read(r.file);
-      const column = new Uint32Array(buf.slice(r.columnOff, r.columnOff + m.count * 4));
-      holes.forEach((pos) => (column[pos] = NULL));
-      const out = new BlobWriter();
-      out.add(new Uint8Array(column.buffer));
-      let count = 0;
-      for (const b of r.buckets) {
-        const bm = RoaringBitmap.deserialize(buf, b.off).andNot(holes);
-        b.off = out.add(bm.serialize());
-        b.count = bm.size;
-        count += bm.size;
-      }
-      r.count = count;
-      const bytes = out.toBytes();
-      write(r.file, bytes);
-      r.bytes = bytes.length;
-    }
-
-    // search: postings lose the positions; term counts are recomputed
-    if (m.search) {
-      const buf = read(m.search.file);
-      const len = new DataView(buf).getUint32(0, true);
-      const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len)));
-      const out = new BlobWriter();
-      meta.posts = meta.posts.map((off, i) => {
-        const parts = [];
-        const refs = meta.refs[i];
-        for (let k = 0; k < refs.length; k += 2) parts.push(fresh[refs[k]][refs[k + 1]]);
-        let post = -1;
-        if (off >= 0) {
-          const bm = RoaringBitmap.deserialize(buf, m.search.postingsOff + off).andNot(holes);
-          post = out.add(bm.serialize());
-          parts.push(bm);
-        }
-        meta.counts[i] = RoaringBitmap.orMany(parts).size;
-        return post;
-      });
-      const header = new TextEncoder().encode(JSON.stringify(meta));
-      const pad = (4 - ((4 + header.length) % 4)) % 4;
-      const postings = out.toBytes();
-      const bytes = new Uint8Array(4 + header.length + pad + postings.length);
-      new DataView(bytes.buffer).setUint32(0, header.length, true);
-      bytes.set(header, 4);
-      bytes.set(postings, 4 + header.length + pad);
-      write(m.search.file, bytes);
-      m.search.bytes = bytes.length;
-      m.search.postingsOff = 4 + header.length + pad;
-    }
-
-    // tombstones stay: positions are holes until a full build renumbers them
-    this.writeManifest();
-    files.push("manifest.json");
-    setMeta(this.db, "compacted", holes.size);
-    return { removed: holes.size, files, bytesGzip };
+  /** Appends new cars to the last sitemap (the 50,000-URL limit is checked by full builds). */
+  addToSitemap(cars) {
+    const last = this.sitemaps().at(-1);
+    if (!last) return [];
+    const path = join(this.out, last);
+    const urls = cars.map((c) => `<url><loc>${this.siteUrl}/car/${c.id}.html</loc><lastmod>${c.listed_at}</lastmod></url>`).join("\n");
+    writeFileSync(path, readFileSync(path, "utf8").replace("</urlset>", `${urls}\n</urlset>`));
+    return [last];
   }
 
   // --------------------------------------------------- full build job
@@ -441,9 +431,10 @@ export class Publisher {
       child.stderr.on("data", (d) => (log += d));
       child.on("exit", (code) => (code === 0 ? resolve(log) : reject(new Error(`build exited with ${code}\n${log.slice(-2000)}`))));
     });
+    this.db.prepare("DELETE FROM delta").run();
+    this.previousDelta = null;
     this.reload();
     setMeta(this.db, "index_stale_since", null);
-    setMeta(this.db, "compacted", null);
     return { cars: lines.length, exportMs: Date.now() - t0, log: output.trim().split("\n").slice(0, 8) };
   }
 }

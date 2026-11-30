@@ -16,6 +16,7 @@ import { buildIndex } from "../src/indexer.js";
 import { createRenderer } from "../src/render.js";
 import { DepsIndex } from "../src/deps.js";
 import { loadRecords, siteData } from "./data.js";
+import { baseSortState } from "../src/segments.js";
 
 const args = {};
 const argv = process.argv.slice(2);
@@ -85,6 +86,8 @@ for (const [i, car] of (withPages ? byListingId : []).entries()) {
 const depsStats = deps.save(join(stateDir, "deps"));
 // Doc position of each listing (cards/docs chunks are addressed by position).
 writeFileSync(join(stateDir, "doc-order.json"), JSON.stringify(records.map((r) => r.id)));
+// Base values in each sort order: delta segments compute insertion ranks against them.
+writeFileSync(join(stateDir, "base-sort.json"), JSON.stringify(baseSortState(records, schema)));
 const sampled = withPages ? Math.ceil(records.length / 100) : 1;
 const PER_SITEMAP = 50000; // protocol limit
 const sitemaps = [];

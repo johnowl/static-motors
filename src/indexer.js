@@ -43,20 +43,20 @@ export class BlobWriter {
   }
 }
 
-function prettify(value) {
+export function prettify(value) {
   if (!/^[a-z_]+$/.test(value)) return value;
   const s = value.replace(/_/g, " ");
   return s[0].toUpperCase() + s.slice(1);
 }
 
-function readValue(record, spec) {
+export function readValue(record, spec) {
   let v = record[spec.source ?? spec.field];
   if (v === null || v === undefined) return null;
   if (spec.transform === "year") v = Number(String(v).slice(0, 4));
   return v;
 }
 
-function facetKeys(record, facet) {
+export function facetKeys(record, facet) {
   const raw = record[facet.field];
   if (raw === null || raw === undefined) return [];
   const values = Array.isArray(raw) ? raw : [raw];
