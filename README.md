@@ -2,7 +2,7 @@
 
 # Static Motors — a static catalog with client-side faceted search
 
-**Live demo: https://blog.johnowl.com/static-motors/** — 100,000 synthetic cars,
+**Live demo: https://static-motors.johnowl.com/** — 100,000 synthetic cars,
 filtered, counted, sorted and searched in the browser. No backend.
 
 A **100% static** product catalog with faceted filtering and sorting computed in
@@ -115,5 +115,5 @@ skips per-car pages:
 ```sh
 node scripts/photos.js --width 320 --quality 70 --grain 22
 node scripts/build.js --pages none --image-width 320 --copy-images true \
-  --site-url https://blog.johnowl.com/static-motors
+  --site-url https://static-motors.johnowl.com
 ```

@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SITE_URL: https://blog.johnowl.com/static-motors
+  SITE_URL: https://static-motors.johnowl.com
 
 jobs:
   build:
