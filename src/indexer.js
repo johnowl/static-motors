@@ -16,7 +16,7 @@ const NULL = 0xffffffff;
 const RANGE_BUCKETS = 32;
 
 /** Concatenates binary sections, keeping each one 4-byte aligned. */
-class BlobWriter {
+export class BlobWriter {
   constructor() {
     this.parts = [];
     this.length = 0;
@@ -294,6 +294,7 @@ export function buildIndex(records, schema) {
     name: schema.name,
     itemName: schema.itemName,
     pageSize: schema.pageSize ?? 24,
+    pages: schema.pages !== false, // per-car HTML pages exist (cards link to them)
     layout: schema.layout,
     open: schema.open,
     count: n,

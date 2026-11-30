@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control panel — Static Motors</title>
+  <link rel="stylesheet" href="admin.css">
+  <script type="module" src="admin.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">SM</span><strong>Static Motors</strong><span class="muted">control panel</span></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="vehicles" aria-selected="true">Vehicles</button>
+      <button role="tab" data-tab="jobs">Jobs <span class="pill" id="pending-count" hidden></span></button>
+      <button role="tab" data-tab="deps">Dependencies</button>
+    </nav>
+    <a class="ghost" id="site-link" href="http://localhost:4173/" target="_blank" rel="noopener">Open site ↗</a>
+  </header>
+
+  <div class="stale" id="stale" hidden>
+    <span>Search, filter and sort indexes are stale since job <b id="stale-job"></b>: pages and cards are up to date, bitmaps need a full rebuild.</span>
+    <button class="primary small" data-action="full-build">Run full rebuild</button>
+  </div>
+
+  <div class="stale holes" id="holes" hidden>
+    <span><b id="holes-count"></b> removed car(s) are hidden from the site by the tombstone list but still have bits in the index files.</span>
+    <button class="small" data-action="compact">Compact indexes</button>
+  </div>
+
+  <main>
+    <!-- ------------------------------------------------------------ vehicles -->
+    <section id="tab-vehicles" class="tab">
+      <div class="toolbar">
+        <input type="search" id="car-q" placeholder="Search by title or ID…" autocomplete="off">
+        <select id="car-status">
+          <option value="">All</option>
+          <option value="available">Available</option>
+          <option value="sold">Sold</option>
+        </select>
+        <span class="spacer"></span>
+        <button class="primary" id="new-car">+ New vehicle</button>
+      </div>
+      <table class="grid">
+        <thead><tr><th>ID</th><th>Title</th><th class="num">Price</th><th class="num">Mileage</th><th>Reg.</th><th>Status</th><th>Updated</th><th></th></tr></thead>
+        <tbody id="cars"></tbody>
+      </table>
+      <div class="pager"><button id="prev">‹ Prev</button><span id="range"></span><button id="next">Next ›</button></div>
+    </section>
+
+    <!-- ---------------------------------------------------------------- jobs -->
+    <section id="tab-jobs" class="tab" hidden>
+      <div class="toolbar">
+        <div class="counts" id="job-counts"></div>
+        <span class="spacer"></span>
+        <span class="muted" id="debounce"></span>
+        <button data-action="compact">Compact indexes</button>
+        <button data-action="full-build">Queue full rebuild</button>
+      </div>
+      <table class="grid jobs">
+        <thead><tr><th>#</th><th>Kind</th><th>Status</th><th>Created</th><th>Changes</th><th>Result</th><th>Time</th><th></th></tr></thead>
+        <tbody id="jobs"></tbody>
+      </table>
+    </section>
+
+    <!-- -------------------------------------------------------- dependencies -->
+    <section id="tab-deps" class="tab" hidden>
+      <div class="deps-layout">
+        <div class="panel">
+          <h2>Look up a vehicle</h2>
+          <form id="deps-form" class="toolbar">
+            <input id="deps-id" inputmode="numeric" placeholder="Listing ID, e.g. 1000042">
+            <button class="primary">Show tree</button>
+          </form>
+          <div id="deps-tree" class="tree-wrap"><p class="muted">Pick a vehicle to see every file built from it.</p></div>
+        </div>
+        <div class="panel">
+          <h2>Whole site</h2>
+          <div id="deps-overview"><p class="muted">Loading…</p></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="editor">
+    <form id="car-form" method="dialog">
+      <header class="dialog-head">
+        <h2 id="editor-title">Edit vehicle</h2>
+        <button type="button" class="ghost" data-close aria-label="Close">✕</button>
+      </header>
+      <div id="editor-pending" class="note" hidden></div>
+      <div id="editor-errors" class="errors" hidden></div>
+      <div id="editor-fields" class="fields"></div>
+      <footer class="dialog-foot">
+        <button type="button" class="danger" id="delete-car">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" data-close>Cancel</button>
+        <button class="primary" id="save-car">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

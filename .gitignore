@@ -1,7 +1,9 @@
 node_modules/
 dist/
 dist-*/
+_site/
 state/
+state-*/
 data/*.jsonl
 data/img/
 .cert/

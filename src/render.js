@@ -53,7 +53,7 @@ export function createRenderer({ root = "templates", manifest, site, siteUrl, im
   liquid.registerFilter("label", label);
   liquid.registerFilter("cards_html", (entries, root) => entries.map(({ car, id }, i) => cardHtml(
     track(`car:${car.id}`, car), id, { image, label: (field, raw) => label(raw, field),
-      root, eager: i < 3 }
+      root, eager: i < 3, link: manifest.pages !== false }
   )).join(""));
   liquid.registerFilter("eur", (v) => eur.format(v));
   liquid.registerFilter("num", (v) => num.format(v));

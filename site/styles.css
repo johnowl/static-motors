@@ -434,6 +434,8 @@ select {
 }
 .where span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.card.static { cursor: default; }
+.card.static:hover { transform: none; }
 .card-link { display: flex; flex-direction: column; flex: 1; color: inherit; text-decoration: none; border-radius: inherit; }
 .card-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 

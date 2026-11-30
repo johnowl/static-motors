@@ -1,6 +1,9 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# local-catalog
+# Static Motors — a static catalog with client-side faceted search
+
+**Live demo: https://johnowl.github.io/static-motors/** — 100,000 synthetic cars,
+filtered, counted, sorted and searched in the browser. No backend.
 
 A **100% static** product catalog with faceted filtering and sorting computed in
 the browser using **Roaring bitmaps**. No backend, no search service: just files
@@ -62,3 +65,55 @@ public origin with `node scripts/build.js --site-url https://example.com`.
 
 Photos are synthetic (drawn scenes plus film grain, calibrated to ~31 KB, about
 what a real 640×360 WebP weighs) so the traffic numbers include images.
+
+## Control panel (surgical updates)
+
+```sh
+npm run admin      # panel http://localhost:4310 · site http://localhost:4173
+```
+
+SQLite (`state/admin.db`, seeded from `data/cars.jsonl`) is the source of
+truth; the static site is a view of it. Every create/update/delete lands in the
+open *waiting* publish job, coalesced per car (fields touched + their value
+before the first touch). A job runs 3 s after the last change or at most 20 s
+after the first (`QUIET_MS`, `MAX_WAIT_MS`), or when forced with "Run now". It:
+
+1. keeps only fields whose final value differs (10 → 20 → 10 publishes nothing),
+2. renders a photo for new cars or new paint,
+3. asks the dependency index which pages read a changed field, re-renders them
+   and writes only those whose bytes changed (the home page is a query and is
+   always re-evaluated),
+4. rewrites the affected `cards/` and `docs/` chunks,
+5. removed cars are cleaned up without a rebuild: page, photo, preview,
+   sitemap entry, card/doc rows and dependency edges go away, and a tombstone
+   bitmap (`data/index/deleted.bin`, listed in the manifest) makes the browser
+   subtract their positions from every result and count at once,
+6. records the bitmap index parts that are now stale; "Run full rebuild"
+   exports SQLite and rebuilds everything.
+
+"Compact indexes" removes tombstoned positions from every bitmap file
+(`andNot`) in well under a second, without re-rendering pages; positions stay
+as holes (nothing is renumbered) until the next full build. Deleting one car or
+hundreds costs the same compaction, so it is meant to run in batches.
+
+Tabs: **Vehicles** (CRUD), **Jobs** (pending on top: waiting → running →
+finished, with the coalesced outbox and what was written), **Dependencies**
+(the tree of files built from a vehicle, plus a "what if this field changes"
+simulator).
+
+## Publishing (GitHub Pages)
+
+`.github/workflows/pages.yml` builds the site from source on every push to
+`main`: it generates the catalog (deterministic, seed 42), renders card-sized
+photos (cached between runs), runs the tests, builds and deploys to Pages.
+
+GitHub Pages sites are limited to 1 GB, while the full local build is ~4.4 GB
+(640 px photos + one HTML page per car). The public build keeps all 100,000 cars
+with filtering, counts, sorting and search, uses 320 px photos (~6 KB each) and
+skips per-car pages:
+
+```sh
+node scripts/photos.js --width 320 --quality 70 --grain 22
+node scripts/build.js --pages none --image-width 320 --copy-images true \
+  --site-url https://johnowl.github.io/static-motors
+```

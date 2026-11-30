@@ -1,0 +1,78 @@
+# Builds the static catalog from source and publishes it to GitHub Pages.
+#
+# GitHub Pages sites are limited to 1 GB, so the public build keeps all
+# 100,000 cars with filtering and search, renders card-sized photos (320 px,
+# ~6 KB each) and skips the per-car HTML pages (--pages none).
+
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  SITE_URL: https://johnowl.github.io/static-motors
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Generate the synthetic catalog (deterministic)
+        run: node scripts/generate.js --count 100000 --seed 42 --out data/cars.jsonl
+
+      - name: Restore card photos
+        uses: actions/cache@v4
+        with:
+          path: data/img
+          key: photos-320-${{ hashFiles('scripts/photos.js', 'scripts/generate.js', 'scripts/catalog.js', 'src/car-art.js') }}
+
+      - name: Render card photos (skips cached ones)
+        run: node scripts/photos.js --in data/cars.jsonl --out data/img --width 320 --quality 70 --grain 22
+
+      - name: Build the site
+        run: >
+          node scripts/build.js --in data/cars.jsonl --out _site --pages none
+          --image-width 320 --copy-images true --site-url "$SITE_URL"
+
+      - name: Site size
+        run: |
+          du -sh _site
+          find _site -type f | wc -l
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -19,11 +19,19 @@ const NULL = 0xffffffff;
 const now = () => globalThis.performance.now();
 
 export class CatalogEngine {
-  constructor(manifest, coreBuffer) {
+  /**
+   * deletedBuffer (optional): serialized bitmap of doc positions removed since
+   * the last full build ("tombstones"). Removed cars may still have bits in the
+   * index files until they are compacted, so every result subtracts this set.
+   */
+  constructor(manifest, coreBuffer, deletedBuffer = null) {
     this.manifest = manifest;
     this.count = manifest.count;
     this.pageSize = manifest.pageSize;
+    this.deleted = deletedBuffer ? RoaringBitmap.deserialize(deletedBuffer, 0) : null;
+    if (this.deleted?.isEmpty()) this.deleted = null;
     this.all = RoaringBitmap.range(manifest.count);
+    if (this.deleted) this.all = this.all.andNot(this.deleted);
 
     this.facets = manifest.facets.map((f) => {
       const values = f.values.map((v) => ({ ...v, bitmap: RoaringBitmap.deserialize(coreBuffer, v.off) }));
@@ -31,9 +39,18 @@ export class CatalogEngine {
     });
     this.facetByField = new Map(this.facets.map((f) => [f.field, f]));
     this.flags = manifest.flags.map((f) => ({ ...f, bitmap: RoaringBitmap.deserialize(coreBuffer, f.off) }));
+    // Unfiltered counts come precomputed from the manifest; discount removed cars once.
+    const live = (item) => (item.liveCount = this.deleted ? item.count - this.deleted.andCardinality(item.bitmap) : item.count);
+    for (const f of this.facets) f.values.forEach(live);
+    this.flags.forEach(live);
     this.ranges = new Map(manifest.ranges.map((r) => [r.field, { ...r, loaded: false }]));
     this.sorts = new Map(manifest.sorts.map((s) => [s.key, s]));
     this.sortData = new Map(); // field -> { perm, rank }
+  }
+
+  /** Drops removed cars from a bitmap computed from index files. */
+  live(bitmap) {
+    return this.deleted ? bitmap.andNot(this.deleted) : bitmap;
   }
 
   // ------------------------------------------------------ lazy resources
@@ -207,7 +224,7 @@ export class CatalogEngine {
     const clauses = this.clauses({ ...state, q: "" });
     const baseFor = (group) => {
       const others = [...clauses].filter(([g]) => g !== group).map(([, bm]) => bm);
-      return others.length ? RoaringBitmap.andMany(others) : this.all;
+      return others.length ? this.live(RoaringBitmap.andMany(others)) : this.all;
     };
     const bases = new Map();
     const values = candidates
@@ -217,14 +234,14 @@ export class CatalogEngine {
         if (!bases.has(c.group)) bases.set(c.group, baseFor(c.group));
         const base = bases.get(c.group);
         return { field: c.field, key: c.key, label: c.label, facetLabel: c.facetLabel, score: c.score,
-          count: base === this.all ? c.bitmap.size : base.andCardinality(c.bitmap) };
+          count: base.andCardinality(c.bitmap) };
       })
       .filter((v) => v.count > 0)
       .sort((a, b) => b.score - a.score || b.count - a.count)
       .slice(0, limit);
 
     const sc = this.searchClause(input);
-    const filtered = clauses.size ? RoaringBitmap.andMany([...clauses.values()]) : this.all;
+    const filtered = clauses.size ? this.live(RoaringBitmap.andMany([...clauses.values()])) : this.all;
     const text = { query: input.trim(), corrected: sc.corrected, count: filtered.andCardinality(sc.bitmap) };
     return { text, values, ms: now() - t0 };
   }
@@ -324,7 +341,7 @@ export class CatalogEngine {
   query(state) {
     const t0 = now();
     const clauses = this.clauses(state);
-    const result = clauses.size ? RoaringBitmap.andMany([...clauses.values()]) : this.all;
+    const result = clauses.size ? this.live(RoaringBitmap.andMany([...clauses.values()])) : this.all;
     const t1 = now();
 
     // Facet counts. For an OR facet the count of each value is computed against
@@ -335,7 +352,7 @@ export class CatalogEngine {
       if (!clauses.has(group)) return result;
       if (!without.has(group)) {
         const others = [...clauses].filter(([g]) => g !== group).map(([, bm]) => bm);
-        without.set(group, others.length ? RoaringBitmap.andMany(others) : this.all);
+        without.set(group, others.length ? this.live(RoaringBitmap.andMany(others)) : this.all);
       }
       return without.get(group);
     };
@@ -345,7 +362,7 @@ export class CatalogEngine {
       const base = facet.op === "and" ? result : baseWithout(facet.parent ?? facet.field);
       const out = new Uint32Array(facet.values.length);
       if (base === this.all) {
-        for (let i = 0; i < out.length; i++) out[i] = facet.values[i].count;
+        for (let i = 0; i < out.length; i++) out[i] = facet.values[i].liveCount;
       } else {
         // Only children of selected parents are visible, skip the rest.
         const parents = facet.parent ? new Set(this.visibleParents(state, facet)) : null;
@@ -361,7 +378,7 @@ export class CatalogEngine {
     const flagCounts = {};
     for (const flag of this.flags) {
       const base = baseWithout(`flag:${flag.field}`);
-      flagCounts[flag.field] = base === this.all ? flag.count : base.andCardinality(flag.bitmap);
+      flagCounts[flag.field] = base === this.all ? flag.liveCount : base.andCardinality(flag.bitmap);
       ops++;
     }
     const t2 = now();

@@ -3,6 +3,11 @@
 // records which data every output read, for surgical updates later.
 //
 //   node scripts/build.js --in data/cars.jsonl --out dist [--site-url https://example.com]
+//
+// Options for hosts with a size limit (GitHub Pages: 1 GB):
+//   --pages none          no per-car HTML pages (cards are not links), no docs chunks
+//   --image-width 320     photos were rendered at this width (sets <img> size)
+//   --copy-images         copy photos into the output instead of symlinking them
 
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -20,6 +25,12 @@ const out = args.out ?? "dist";
 const stateDir = args.state ?? "state";
 const schema = JSON.parse(readFileSync(args.schema ?? "schema/cars.json", "utf8"));
 if (args["cards-chunk"] && schema.cards) schema.cards.chunkSize = Number(args["cards-chunk"]);
+const withPages = args.pages !== "none";
+schema.pages = withPages;
+if (args["image-width"] && schema.image) {
+  schema.image.width = Number(args["image-width"]);
+  schema.image.height = Math.round((schema.image.width * 9) / 16);
+}
 
 const t0 = performance.now();
 // Doc id order = newest listing first, so the default sort costs nothing.
@@ -34,9 +45,15 @@ cpSync("site", out, { recursive: true });
 mkdirSync(join(out, "lib"), { recursive: true });
 for (const f of ["roaring.js", "engine.js", "text.js", "car-art.js", "card.js"]) cpSync(join("src", f), join(out, "lib", f));
 cpSync("node_modules/thumbhash/thumbhash.js", join(out, "lib", "thumbhash.js")); // MIT, Evan Wallace
-// Photos are large and many: link them instead of copying.
-if (imageDir && existsSync(imageDir)) symlinkSync(imageDir, join(out, dirname(schema.image.path)), "dir");
+// Photos are large and many: link them instead of copying (unless the host needs real files).
+if (imageDir && existsSync(imageDir)) {
+  const target = join(out, dirname(schema.image.path));
+  if (args["copy-images"]) {
+    cpSync(imageDir, target, { recursive: true, filter: (src) => !src.endsWith("thumbs.tsv") });
+  } else symlinkSync(imageDir, target, "dir");
+}
 for (const [path, content] of Object.entries(files)) {
+  if (!withPages && path.startsWith("docs/")) continue; // full records are only needed by car pages
   const target = join(out, "data", path);
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, content);
@@ -50,12 +67,12 @@ const deps = new DepsIndex();
 const home = renderer.renderHome(records);
 writeFileSync(join(out, "index.html"), home.html);
 deps.add("index.html", "index", home, home.html);
-mkdirSync(join(out, "car"), { recursive: true });
+if (withPages) mkdirSync(join(out, "car"), { recursive: true });
 let pageBytes = 0;
 let pageGz = 0;
 // Outputs in listing-id order: ids are sequential, so output ids stay stable.
 const byListingId = [...records].sort((a, b) => a.id - b.id);
-for (const [i, car] of byListingId.entries()) {
+for (const [i, car] of (withPages ? byListingId : []).entries()) {
   const page = renderer.renderCar(car);
   const path = `car/${car.id}.html`;
   writeFileSync(join(out, path), page.html);
@@ -66,12 +83,14 @@ for (const [i, car] of byListingId.entries()) {
   }
 }
 const depsStats = deps.save(join(stateDir, "deps"));
-const sampled = Math.ceil(records.length / 100);
+// Doc position of each listing (cards/docs chunks are addressed by position).
+writeFileSync(join(stateDir, "doc-order.json"), JSON.stringify(records.map((r) => r.id)));
+const sampled = withPages ? Math.ceil(records.length / 100) : 1;
 const PER_SITEMAP = 50000; // protocol limit
 const sitemaps = [];
 const sitemapEntries = [
   `<url><loc>${siteUrl}/</loc></url>`,
-  ...records.map((c) => `<url><loc>${siteUrl}/car/${c.id}.html</loc><lastmod>${c.listed_at}</lastmod></url>`),
+  ...(withPages ? records : []).map((c) => `<url><loc>${siteUrl}/car/${c.id}.html</loc><lastmod>${c.listed_at}</lastmod></url>`),
 ];
 for (let i = 0; i < sitemapEntries.length; i += PER_SITEMAP) {
   const name = `sitemap-${sitemaps.length + 1}.xml`;
@@ -117,7 +136,7 @@ const oneCard = cards.length ? size(files["cards/0.json"]) : null;
 console.log(`\nIndexed ${records.length.toLocaleString("en")} records`);
 console.log(`  parse ${Math.round(t1 - t0)} ms · index ${Math.round(t2 - t1)} ms · write ${Math.round(t3 - t2)} ms · pages ${Math.round(t4 - t3)} ms\n`);
 console.log(`  photo previews: ${thumbs.size.toLocaleString("en")} of ${records.length.toLocaleString("en")} cars`);
-console.log(`  car pages (Liquid): ${records.length.toLocaleString("en")} × ~${(pageBytes / sampled / 1024).toFixed(1)} KB raw / ~${(pageGz / sampled / 1024).toFixed(1)} KB gzip (${sitemaps.length} sitemaps, base ${siteUrl})`);
+if (withPages) console.log(`  car pages (Liquid): ${records.length.toLocaleString("en")} × ~${(pageBytes / sampled / 1024).toFixed(1)} KB raw / ~${(pageGz / sampled / 1024).toFixed(1)} KB gzip (${sitemaps.length} sitemaps, base ${siteUrl})`);
 console.log(`  dependency index: ${depsStats.outputs.toLocaleString("en")} outputs · ${depsStats.entities.toLocaleString("en")} entities · ${depsStats.fields} fields · ${depsStats.templates} templates · ${(depsStats.bytes / 1024 / 1024).toFixed(1)} MB → ${stateDir}/deps\n`);
 console.log("  file".padEnd(42) + "raw".padStart(11) + "gzip".padStart(11));
 for (const [label, raw, gz] of rows) console.log("  " + label.padEnd(40) + kb(raw) + kb(gz));
@@ -125,5 +144,6 @@ const initial = ["manifest.json", "index/core.bin"].reduce((s, p) => s + size(fi
 console.log(`\n  initial index download (manifest + core): ${kb(initial).trim()} gzip`);
 console.log(`  one docs chunk: ${kb(one.raw).trim()} raw / ${kb(one.gz).trim()} gzip (details, on click)`);
 if (oneCard) console.log(`  one cards chunk: ${kb(oneCard.raw).trim()} raw / ${kb(oneCard.gz).trim()} gzip (results page)`);
-console.log(`  files to deploy: ${(paths.length + records.length + 1 + sitemaps.length + 2).toLocaleString("en")} (+ ${thumbs.size.toLocaleString("en")} photos)\n`);
+const published = paths.filter((p) => withPages || !p.startsWith("docs/")).length + (withPages ? records.length : 0) + 1 + sitemaps.length + 2;
+console.log(`  files to deploy: ${published.toLocaleString("en")} (+ ${thumbs.size.toLocaleString("en")} photos)\n`);
 console.log(`Site written to ${out}/`);

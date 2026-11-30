@@ -23,11 +23,13 @@ function placeholderStyle(car, thumbHashToDataURL) {
   }
 }
 
-export function cardHtml(car, id, { image, label, root = "", eager = false, thumbHashToDataURL }) {
+export function cardHtml(car, id, { image, label, root = "", eager = false, thumbHashToDataURL, link = true }) {
   const tag = car.condition !== "used" ? `<span class="tag">${esc(label("condition", car.condition))}</span>` : "";
   const reg = car.first_registration.split("-").reverse().join("/");
   const href = car.id ? `${root}car/${car.id}.html` : "#";
-  return `<li class="card" data-doc="${id}"><a class="card-link" href="${esc(href)}">
+  // Without per-car pages (e.g. a size-limited host) the card is not a link.
+  const [open, close] = link ? [`<a class="card-link" href="${esc(href)}">`, "</a>"] : ['<div class="card-link">', "</div>"];
+  return `<li class="card${link ? "" : " static"}" data-doc="${id}">${open}
     <div class="stage photo"${placeholderStyle(car, thumbHashToDataURL)}>${tag}${carVisual(car, { image, label, root, eager })}</div>
     <div class="card-body">
       <h3>${esc(car.title)}</h3>
@@ -38,6 +40,6 @@ export function cardHtml(car, id, { image, label, root = "", eager = false, thum
         <li>${esc(label("transmission", car.transmission))}</li><li>${car.power_kw} kW (${car.power_hp} hp)</li>
       </ul>
       <div class="where"><span>${esc(car.seller_name)}</span><span>${esc(car.city)}, ${esc(car.country)}</span></div>
-    </div></a></li>`;
+    </div>${close}</li>`;
 }
 

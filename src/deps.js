@@ -83,6 +83,52 @@ export class DepsIndex {
     return this.bitmap(this.templates, file);
   }
 
+  // ------------------------------------------- incremental maintenance
+
+  /** Appends a new output (e.g. a page for a new car); its reads are set with replaceReads. */
+  appendOutput(path, template, content) {
+    const id = this.outputs.length;
+    this.outputs.push({ path, template, hash: hashOf(content) });
+    this.byPath.set(path, id);
+    return id;
+  }
+
+  /**
+   * Re-rendered outputs may read different data now (a new branch of an `if`),
+   * so their old edges are dropped from every bitmap and the new ones added.
+   * pages: Map(outputId → { reads, templates })
+   */
+  replaceReads(pages) {
+    if (pages.size === 0) return;
+    const ids = RoaringBitmap.fromSorted([...pages.keys()].sort((a, b) => a - b));
+    for (const section of ["entities", "fields", "templates"]) {
+      for (const [key] of this[section]) {
+        const bm = this.bitmap(this[section], key);
+        if (bm.andCardinality(ids) > 0) this[section].set(key, bm.andNot(ids));
+      }
+    }
+    const add = (section, key, one) => this[section].set(key, this.bitmap(this[section], key).or(one));
+    for (const [id, { reads, templates }] of pages) {
+      const one = RoaringBitmap.fromSorted([id]);
+      for (const r of reads) {
+        const [entity, field] = r.split("\t");
+        add("entities", entity, one);
+        add("fields", `${typeOf(entity)}.${field}`, one);
+      }
+      for (const t of templates) add("templates", t, one);
+    }
+  }
+
+  /** What one output read: entities, "type.field" keys and template files. */
+  readsOf(outputId) {
+    const result = {};
+    for (const section of ["entities", "fields", "templates"]) {
+      result[section] = [];
+      for (const [key] of this[section]) if (this.bitmap(this[section], key).has(outputId)) result[section].push(key);
+    }
+    return result;
+  }
+
   // ------------------------------------------------------ persistence
   //
   // state/deps/outputs.tsv   id → path, template, hash

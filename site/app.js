@@ -428,7 +428,7 @@ async function renderGrid(ids, token) {
   const cars = await loadCards(ids);
   clearTimeout(slow);
   if (token !== renderToken) return;
-  $("grid").innerHTML = cars.map((c, i) => cardHtml(c, ids[i], { image: manifest.image, label, root: siteRoot.href, thumbHashToDataURL })).join("");
+  $("grid").innerHTML = cars.map((c, i) => cardHtml(c, ids[i], { image: manifest.image, label, root: siteRoot.href, thumbHashToDataURL, link: manifest.pages !== false })).join("");
 }
 
 function renderPager(total) {
@@ -462,7 +462,7 @@ function renderPerf(result) {
   }
   const s = result.stats;
   const ms = (x) => `<b>${x < 1 ? x.toFixed(2) : x.toFixed(1)} ms</b>`;
-  el.innerHTML = `Filtered ${num.format(manifest.count)} → ${num.format(result.total)} in ${ms(s.filterMs)}` +
+  el.innerHTML = `Filtered ${num.format(liveCount())} → ${num.format(result.total)} in ${ms(s.filterMs)}` +
     ` · facet counts ${ms(s.countMs)} (${num.format(s.countOps)} intersections)` +
     ` · sort &amp; page ${ms(s.sortMs)}${dl}`;
 }
@@ -654,12 +654,12 @@ async function update({ push = true } = {}) {
   let result;
   if (!engine && listing) {
     result = { total: listing.total, counts: null, flagCounts: null, stats: null };
-  } else if (!engine && unfiltered) {
+  } else if (!engine && unfiltered && !manifest.deleted?.count) {
     // Doc ids are ordered newest-first, so this page needs no index at all.
     const start = state.page * manifest.pageSize;
     const ids = [];
     for (let i = start; i < Math.min(manifest.count, start + manifest.pageSize); i++) ids.push(i);
-    result = { total: manifest.count, ids, counts: null, flagCounts: null, stats: null };
+    result = { total: liveCount(), ids, counts: null, flagCounts: null, stats: null };
   } else {
     if (!engine) {
       $("perf").textContent = "Loading the bitmap index…";
@@ -700,11 +700,11 @@ function openHow() {
     ...[...new Map(manifest.sorts.filter((s) => s.file).map((s) => [s.file, s])).values()].map((s) => [`${s.file} (permutation)`, "on first use", s.bytes]),
     ...(manifest.cards ? [[`cards/*.json (${num.format(manifest.cards.chunks)} files of ${manifest.cards.chunkSize})`, "for interactive results", null]] : []),
     ...(manifest.image ? [[`${manifest.image.path} (one photo per car)`, "lazily, when visible", null]] : []),
-    [`car/<id>.html (${num.format(manifest.count)} static pages)`, "when a car is opened", null],
+    ...(manifest.pages !== false ? [[`car/<id>.html (${num.format(manifest.count)} static pages)`, "when a car is opened", null]] : []),
   ];
   $("how-body").innerHTML = `<div class="how">
     <h2 id="how-title">How this works</h2>
-    <p>This site has no backend. It is a folder of static files built once from ${num.format(manifest.count)} listings.
+    <p>This site has no backend. It is a folder of static files built once from ${num.format(liveCount())} listings.
     Every filter, facet count and sort you see is computed in your browser with <strong>Roaring bitmaps</strong>.</p>
     <ol>
       <li>At build time every car gets an integer id. For each filter value (e.g. <code>fuel = diesel</code>) we store the set of ids as a compressed Roaring bitmap.</li>
@@ -713,7 +713,7 @@ function openHow() {
       <li>Numeric ranges use pre-built buckets; only the two edge buckets are checked value by value.</li>
       <li>Sorting walks a pre-computed permutation of ids and keeps the ones in the result set.</li>
       <li>The home page ships with cards in the HTML. Other result pages load compact JSON cards. Interactive cards use blurred ThumbHash previews while photos load.</li>
-      <li>Every car also has its own static HTML page with structured data, so search engines can index all listings.</li>
+      ${manifest.pages !== false ? "<li>Every car also has its own static HTML page with structured data, so search engines can index all listings.</li>" : ""}
     </ol>
     <table><thead><tr><th>File</th><th>Loaded</th><th>Size (raw)</th></tr></thead><tbody>
       ${rows.map(([f, when, b]) => `<tr><td><code>${esc(f)}</code></td><td>${when}</td><td>${b ? kb(b) : "—"}</td></tr>`).join("")}
@@ -725,6 +725,9 @@ function openHow() {
 
 // ------------------------------------------------------------------ boot
 
+// Positions in the index minus cars removed since the last full build.
+const liveCount = () => manifest.count - (manifest.deleted?.count ?? 0);
+
 async function boot() {
   manifest = await fetchJson("manifest.json");
   for (const f of manifest.facets) {
@@ -733,7 +736,7 @@ async function boot() {
     if (f.parent) f.values.forEach((v, i) => (childrenOf.get(v.parent) ?? childrenOf.set(v.parent, []).get(v.parent)).push(i));
   }
   for (const r of manifest.ranges) rangeByField.set(r.field, r);
-  $("total-count").textContent = num.format(manifest.count);
+  $("total-count").textContent = num.format(liveCount());
 
   $("sort").innerHTML = manifest.sorts.map((s) => `<option value="${esc(s.key)}">${esc(s.label)}</option>`).join("");
   $("sort").addEventListener("change", (e) => {
@@ -766,8 +769,10 @@ async function boot() {
   buildSidebar();
   $("sort").value = state.sort;
   setupSearch();
-  corePromise = fetchBuffer(manifest.core.file).then((buf) => {
-    engine = new CatalogEngine(manifest, buf);
+  // Cars removed since the last full build ("tombstones") are subtracted from every result.
+  const deleted = manifest.deleted?.count ? fetchBuffer(`${manifest.deleted.file}?v=${manifest.deleted.version}`) : null;
+  corePromise = Promise.all([fetchBuffer(manifest.core.file), deleted]).then(([buf, removed]) => {
+    engine = new CatalogEngine(manifest, buf, removed);
   });
   window.addEventListener("popstate", () => {
     state = readUrl();

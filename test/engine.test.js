@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createGenerator, mulberry32 } from "../scripts/generate.js";
 import { buildIndex } from "../src/indexer.js";
 import { CatalogEngine } from "../src/engine.js";
+import { RoaringBitmap } from "../src/roaring.js";
 import { indexTokens, keyTokens, normalize, queryTokens } from "../src/text.js";
 
 const schema = JSON.parse(readFileSync(new URL("../schema/cars.json", import.meta.url)));
@@ -162,6 +163,43 @@ test("random queries match a naive Array.filter implementation", () => {
       assert.equal(res.flagCounts[flag.field], expected, `flag ${flag.field}`);
     }
   }
+});
+
+test("removed positions (tombstones) vanish from results, counts and suggestions", () => {
+  const removed = new Set();
+  while (removed.size < 300) removed.add(Math.floor(rand() * N));
+  const bytes = RoaringBitmap.from(removed).serialize();
+  const eng = new CatalogEngine(manifest, buf("index/core.bin"), bytes.buffer);
+  for (const r of manifest.ranges) eng.attachRange(r.field, buf(r.file));
+  for (const s of manifest.sorts) if (s.field) eng.attachSort(s.field, buf(s.file));
+  eng.attachSearch(buf(manifest.search.file));
+  const alive = (i) => !removed.has(i);
+
+  for (let t = 0; t < 150; t++) {
+    const state = t === 0 ? { sort: "newest" } : randomState();
+    const res = eng.query(state);
+    const matching = records.map((_, i) => i).filter((i) => alive(i) && naiveMatches(records[i], state));
+    assert.equal(res.total, matching.length, `total for ${JSON.stringify(state)}`);
+    const start = (state.page ?? 0) * manifest.pageSize;
+    assert.deepEqual(res.ids, naiveOrder(matching, state.sort).slice(start, start + manifest.pageSize));
+    for (const facet of manifest.facets) {
+      const group = facet.parent ?? facet.field;
+      const base = records.filter((rec, i) => alive(i) && naiveMatches(rec, state, facet.op === "and" ? null : group));
+      const visible = facet.parent ? eng.visibleParents(state, facet) : null;
+      facet.values.forEach((v, i) => {
+        if (visible && !visible.has(v.parent) && res.counts[facet.field][i] === 0) return;
+        assert.equal(res.counts[facet.field][i], base.filter((rec) => keysOf(rec, facet).includes(v.key)).length, `count ${facet.field}=${v.key}`);
+      });
+    }
+    for (const flag of manifest.flags) {
+      const base = records.filter((rec, i) => alive(i) && naiveMatches(rec, state, `flag:${flag.field}`));
+      const expected = base.filter((rec) => (flag.min !== undefined ? Number(rec[flag.field]) >= flag.min : rec[flag.field] === true)).length;
+      assert.equal(res.flagCounts[flag.field], expected, `flag ${flag.field}`);
+    }
+  }
+  // suggestion counts ignore removed cars too
+  const tesla = records.filter((r, i) => alive(i) && r.make === "Tesla").length;
+  assert.equal(eng.suggest({ terms: {} }, "tesla").values.find((v) => v.label === "Tesla")?.count ?? 0, tesla);
 });
 
 test("suggestions: synonyms, prefixes and typo corrections", () => {

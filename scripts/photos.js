@@ -3,6 +3,7 @@
 //
 //   node scripts/photos.js --in data/cars.jsonl --out data/img
 //   node scripts/photos.js --sample 12 --out /tmp/sample      (contact sheet)
+//   node scripts/photos.js --width 320 --quality 60 --grain 12  (card-sized photos)
 //
 // Resumable: cars whose photo and preview already exist are skipped.
 // The photos are drawings plus film grain, so they weigh about as much as a
@@ -23,8 +24,9 @@ const out = args.out ?? "data/img";
 const sample = args.sample ? Number(args.sample) : 0;
 const quality = Number(args.quality ?? 72);
 const grain = Number(args.grain ?? 30);
-const W = 640;
-const H = 360;
+// The scene is drawn at 640×360; --width renders it smaller (e.g. 320 for card-sized photos).
+const W = Number(args.width ?? 640);
+const H = Math.round((W * 360) / 640);
 
 mkdirSync(out, { recursive: true });
 sharp.concurrency(1); // parallelism comes from the worker pool below
@@ -42,7 +44,7 @@ const grains = await Promise.all(Array.from({ length: 6 }, () =>
 
 async function render(car) {
   const seed = hash32(car.id);
-  const webp = await sharp(Buffer.from(photoSvg(car, seed)))
+  const webp = await sharp(Buffer.from(photoSvg(car, seed)), { density: (72 * W) / 640 })
     .composite([{ input: grains[seed % grains.length], raw: { width: W, height: H, channels: 3 }, blend: "soft-light" }])
     .webp({ quality, effort: 4 })
     .toBuffer();
