@@ -18,9 +18,10 @@ import { serveStatic } from "../scripts/serve.js";
 
 const PORT = Number(process.env.ADMIN_PORT ?? 4310);
 const SITE_PORT = Number(process.env.SITE_PORT ?? 4173);
-const OUT = "dist";
-const STATE = "state";
+const OUT = process.env.OUT_DIR ?? "dist";
+const STATE = process.env.STATE_DIR ?? "state";
 const schema = JSON.parse(readFileSync("schema/cars.json", "utf8"));
+if (process.env.IMAGE_DIR) schema.image.dir = process.env.IMAGE_DIR;
 const db = openDb(join(STATE, "admin.db"), "data/cars.jsonl");
 const publisher = new Publisher({
   db, schema, out: OUT, stateDir: STATE, siteUrl: `http://localhost:${SITE_PORT}`,
@@ -258,4 +259,4 @@ createServer(async (req, res) => {
   }
 }).listen(PORT, () => console.log(`Control panel at http://localhost:${PORT}`));
 
-serveStatic(OUT, SITE_PORT);
+if (SITE_PORT) serveStatic(OUT, SITE_PORT);

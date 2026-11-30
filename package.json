@@ -14,7 +14,8 @@
     "serve:h2": "node scripts/serve-h2.js dist 4443",
     "bench:net": "node scripts/build.js --out dist-k1 --cards-chunk 1 > /dev/null && node bench/network.js",
     "photos": "node scripts/photos.js --in data/cars.jsonl --out data/img",
-    "admin": "node admin/server.js"
+    "admin": "node admin/server.js",
+    "bench:updates": "node bench/updates.js"
   },
   "devDependencies": {
     "better-sqlite3": "^11.10.0",

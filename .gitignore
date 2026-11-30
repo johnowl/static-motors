@@ -8,3 +8,4 @@ data/*.jsonl
 data/img/
 .cert/
 .DS_Store
+bench-run/
