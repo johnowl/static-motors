@@ -92,6 +92,8 @@ export function createRenderer({ root = "templates", manifest, site, siteUrl, im
     renderHome: (records) => render("index", {
       ...common, root: "", home: "./",
       entries: records.slice(0, manifest.pageSize).map((car, id) => ({ car, id })),
+      // files the page will need right away, so the browser can start them with the HTML
+      preload: [manifest.core.file, manifest.delta?.file, manifest.deleted?.file].filter(Boolean),
       item_name: records.length === 1 ? (manifest.itemName?.one ?? "item") : (manifest.itemName?.other ?? "items"),
     }),
     renderCar: (car) => render("car", { ...common, car: track(`car:${car.id}`, car), root: "../", home: "../" }),

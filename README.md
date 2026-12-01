@@ -111,6 +111,13 @@ visitor who still finds a file gone starts over from the new manifest.
 Transient errors (5xx, 429, network) are retried with backoff, and the site's
 JavaScript is a single bundle so a failed download can be retried as a whole.
 
+The home page starts `app.js` and the current index files with the HTML
+(`modulepreload` / `preload`; high priority on links to results, low on the
+plain home page, where a link to results also hides the pre-rendered listing
+so its photos are not downloaded). Result cards are prefetched on intent:
+pointer down, focus or an 80 ms hover on a filter, and the next page when the
+browser is idle — sharing the caches of real loads, skipped on Save-Data/2G.
+
 Tabs: **Vehicles** (CRUD), **Jobs** (pending on top: waiting → running →
 finished, with the coalesced outbox and what was written), **Dependencies**
 (the tree of files built from a vehicle, plus a "what if this field changes"

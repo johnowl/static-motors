@@ -280,14 +280,6 @@ export class Publisher {
       written.push(...this.removeFromSitemaps(deleted));
     }
     if (created.length && withPages) written.push(...this.addToSitemap(created));
-    // the home page depends on a *query* (newest listings), not only on fields:
-    // it is re-evaluated on every job and published only if its bytes changed
-    const homeId = this.deps.byPath.get("index.html");
-    if (homeId !== undefined) {
-      const top = this.db.prepare("SELECT id FROM cars ORDER BY listed_at DESC, id DESC LIMIT ?").all(this.manifest.pageSize).map((r) => this.car(r.id));
-      publish(homeId, "index.html", renderer.renderHome(top));
-    }
-    this.deps.replaceReads(rereads);
     const t3 = performance.now();
 
     // the index: cars added or changed join the delta segment; their base
@@ -305,6 +297,12 @@ export class Publisher {
       bytes += segments.bytes;
       written.push(...segments.files);
     }
+    // the home page depends on a *query* (newest listings), not only on fields,
+    // and preloads the files of the manifest just published: it is re-evaluated
+    // on every job, after the switch, and published only if its bytes changed
+    const home = this.homePage(renderer);
+    if (home) publish(home.outputId, "index.html", home.page);
+    this.deps.replaceReads(rereads);
     this.deps.save(join(this.stateDir, "deps"));
     const t4 = performance.now();
 
@@ -325,6 +323,14 @@ export class Publisher {
       delta: segments ? { cars: segments.deltaCars, tombstones: segments.tombstones, bytesGzip: segments.bytes } : null,
       timings: { coalesce: t1 - t0, photos: t2 - t1, pages: t3 - t2, index: t4 - t3 },
     };
+  }
+
+  /** The home page as of now: the newest listings, and preload hints for the current manifest. */
+  homePage(renderer) {
+    const outputId = this.deps.byPath.get("index.html");
+    if (outputId === undefined) return null;
+    const top = this.db.prepare("SELECT id FROM cars ORDER BY listed_at DESC, id DESC LIMIT ?").all(this.manifest.pageSize).map((r) => this.car(r.id));
+    return { outputId, page: renderer.renderHome(top) };
   }
 
   photoPath(id) {
@@ -463,6 +469,14 @@ export class Publisher {
     writeFileSync(join(this.stateDir, "base-sort.json"), JSON.stringify(baseSortState(records, this.schema)));
     this.db.prepare("DELETE FROM delta").run();
     this.reload();
+    // the home page preloads the base index: point it at the new generation
+    const home = this.homePage(createRenderer({ manifest: this.manifest, site: siteData(this.schema, records.length), siteUrl: this.siteUrl, image: this.schema.image }));
+    if (home && hashOf(home.page.html) !== this.deps.outputs[home.outputId].hash) {
+      writeAtomic(join(this.out, "index.html"), home.page.html);
+      this.deps.outputs[home.outputId].hash = hashOf(home.page.html);
+      this.deps.replaceReads(new Map([[home.outputId, home.page]]));
+      this.deps.save(join(this.stateDir, "deps"));
+    }
     return { cars: records.length, foldedDelta: before.delta, purgedTombstones: before.tombstones, files: written, indexBytesGzip: indexBytes, mergeMs: performance.now() - t0 };
   }
 

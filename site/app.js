@@ -68,7 +68,7 @@ const transient = (status) => status === 429 || status >= 500;
 const backoff = (attempt, retryAfter) => new Promise((resolve) =>
   setTimeout(resolve, Math.min(10000, Number(retryAfter) * 1000 || 300 * 3 ** attempt * (0.5 + Math.random()))));
 
-async function fetchOk(path, init) {
+async function fetchOk(path, init, { quiet = false } = {}) {
   for (let attempt = 1; ; attempt++) {
     let res;
     try {
@@ -79,7 +79,7 @@ async function fetchOk(path, init) {
       continue;
     }
     if (res.ok) return res;
-    if (res.status === 404 && path !== "manifest.json") startOver();
+    if (res.status === 404 && path !== "manifest.json" && !quiet) startOver(); // a prefetch never reloads the page
     if (!transient(res.status) || attempt >= ATTEMPTS) throw new Error(`${path}: HTTP ${res.status}`);
     await backoff(attempt, res.headers.get("retry-after"));
   }
@@ -105,13 +105,15 @@ function startOver() {
   }
   location.reload();
 }
-const fetchJson = async (path) => (await fetchOk(path)).json();
-const fetchBuffer = async (path) => (await fetchOk(path)).arrayBuffer();
+const fetchJson = async (path, init, opts) => (await fetchOk(path, init, opts)).json();
+const fetchBuffer = async (path, init, opts) => (await fetchOk(path, init, opts)).arrayBuffer();
 
 // Fetches records by doc id from fixed-size chunk files, one request per chunk.
-function loadChunked({ path, chunkSize }, ids, decode = (row) => row) {
+function loadChunked({ path, chunkSize }, ids, decode = (row) => row, fetchOpts = {}) {
   const chunks = [...new Set(ids.map((id) => Math.floor(id / chunkSize)))];
-  return Promise.all(chunks.map((c) => once(docChunks, `${path}${c}`, () => fetchJson(`${path}${c}.json`)))).then((loaded) => {
+  const { priority, quiet } = fetchOpts;
+  const load = (c) => fetchJson(`${path}${c}.json`, priority ? { priority } : undefined, { quiet });
+  return Promise.all(chunks.map((c) => once(docChunks, `${path}${c}`, () => load(c)))).then((loaded) => {
     const byChunk = new Map(chunks.map((c, i) => [c, loaded[i]]));
     return ids.map((id) => decode(byChunk.get(Math.floor(id / chunkSize))[id % chunkSize]));
   });
@@ -119,7 +121,7 @@ function loadChunked({ path, chunkSize }, ids, decode = (row) => row) {
 
 // Result cards: compact positional rows (only what a card shows). Positions
 // past the base index belong to the delta segment, which has its own chunks.
-async function loadCards(ids) {
+async function loadCards(ids, fetchOpts = {}) {
   if (!manifest.cards) return loadDocs(ids);
   const { fields } = manifest.cards;
   const decode = (row) => Object.fromEntries(fields.map((f, i) => [f, row[i]]));
@@ -127,8 +129,8 @@ async function loadCards(ids) {
   const baseIds = ids.filter((id) => id < n);
   const deltaIds = ids.filter((id) => id >= n).map((id) => id - n);
   const [fromBase, fromDelta] = await Promise.all([
-    loadChunked(manifest.cards, baseIds, decode),
-    deltaIds.length ? loadChunked(manifest.delta.cards, deltaIds, decode) : [],
+    loadChunked(manifest.cards, baseIds, decode, fetchOpts),
+    deltaIds.length ? loadChunked(manifest.delta.cards, deltaIds, decode, fetchOpts) : [],
   ]);
   const found = new Map([...baseIds.map((id, i) => [id, fromBase[i]]), ...deltaIds.map((d, i) => [d + n, fromDelta[i]])]);
   return ids.map((id) => found.get(id));
@@ -137,10 +139,76 @@ async function loadCards(ids) {
 // Full records: only fetched when a car is opened.
 const loadDocs = (ids) => loadChunked(manifest.docs, ids);
 
-function ensureResources() {
+function ensureResources(st = state, fetchOpts = {}) {
+  const { priority, quiet } = fetchOpts;
   return Promise.all(
-    engine.missing(state).map((r) => once(resourceLoads, r.file, () => fetchBuffer(r.file).then((buf) => engine.attach(r, buf)))),
+    engine.missing(st).map((r) => once(resourceLoads, r.file, () =>
+      fetchBuffer(r.file, priority ? { priority } : undefined, { quiet }).then((buf) => engine.attach(r, buf)))),
   );
+}
+
+// ------------------------------------------------------------------ prefetch
+// A query runs in memory in well under a millisecond; what the visitor waits
+// for is the download of the result cards (and, the first time, an index
+// part). On intent — pointer down, keyboard focus or a short hover on a filter,
+// and the next page once a page is shown — those downloads start early. They
+// share the caches of real loads (once), and are skipped on Save-Data or 2G.
+
+const frugal = () => navigator.connection?.saveData || /2g/.test(navigator.connection?.effectiveType ?? "");
+
+async function prefetch(next, { priority = "auto", cards = true } = {}) {
+  if (!engine || frugal() || next.q) return;
+  try {
+    await ensureResources(next, { priority, quiet: true });
+    if (!cards) return;
+    const { ids } = engine.query(next);
+    await loadCards(ids, { priority, quiet: true });
+  } catch {
+    // not an error: the real load, if it happens, tries again
+  }
+}
+
+/** The state a click on this filter control would produce (or null). */
+function intentOf(target) {
+  const input = target.closest?.("input[data-field], input[data-flag]") ?? target.closest?.("label")?.querySelector("input[data-field], input[data-flag]");
+  if (input) {
+    const next = structuredClone(state);
+    applyToggle(next, input, !input.checked);
+    next.page = 0;
+    return { next, cards: true };
+  }
+  const select = target.closest?.("select[data-range]");
+  if (select && !state.ranges[select.dataset.range]) {
+    // the value is not known yet: fetch the range's index part only
+    return { next: { ...structuredClone(state), ranges: { ...state.ranges, [select.dataset.range]: [0, null] } }, cards: false };
+  }
+  return null;
+}
+
+function setupPrefetch() {
+  const root = $("filter-sections");
+  let hover = 0;
+  const now = (e) => {
+    const intent = intentOf(e.target);
+    if (intent) prefetch(intent.next, { cards: intent.cards });
+  };
+  root.addEventListener("pointerdown", now);
+  root.addEventListener("focusin", now);
+  root.addEventListener("pointerover", (e) => {
+    clearTimeout(hover);
+    const intent = intentOf(e.target);
+    if (intent) hover = setTimeout(() => prefetch(intent.next, { cards: intent.cards }), 80); // hover intent, not a fly-over
+  });
+  root.addEventListener("pointerout", () => clearTimeout(hover));
+  $("q").addEventListener("focus", () => ensureSearch().catch(() => {}), { once: true });
+}
+
+/** After a page is shown: the next one, when the browser is idle, at low priority. */
+function prefetchNextPage(total) {
+  if ((state.page + 1) * manifest.pageSize >= total) return;
+  const next = { ...structuredClone(state), page: state.page + 1 };
+  const idle = window.requestIdleCallback ?? ((fn) => setTimeout(fn, 200));
+  idle(() => prefetch(next, { priority: "low" }));
 }
 
 function downloadedBytes() {
@@ -386,30 +454,37 @@ function setBadge(section, n) {
   badge.textContent = String(n);
 }
 
-function onFilterChange(e) {
-  const t = e.target;
+/** Applies a facet or flag checkbox to a state (the real one, or a copy for prefetching). */
+function applyToggle(st, t, checked) {
   if (t.dataset.field) {
     const { field, key } = t.dataset;
-    const list = new Set(state.terms[field] ?? []);
-    t.checked ? list.add(key) : list.delete(key);
-    state.terms[field] = [...list];
+    const list = new Set(st.terms[field] ?? []);
+    checked ? list.add(key) : list.delete(key);
+    st.terms[field] = [...list];
     const facet = facetByField.get(field);
-    if (facet.child && !t.checked && state.terms[facet.child]) {
+    if (facet.child && !checked && st.terms[facet.child]) {
       // un-checking a make also drops its models
-      state.terms[facet.child] = state.terms[facet.child].filter((k) => !k.startsWith(`${key}|`));
+      st.terms[facet.child] = st.terms[facet.child].filter((k) => !k.startsWith(`${key}|`));
     }
-    if (facet.parent && t.checked) {
+    if (facet.parent && checked) {
       // checking a model keeps its make selected (and visible)
       const parent = key.split("|")[0];
-      const p = new Set(state.terms[facet.parent] ?? []);
+      const p = new Set(st.terms[facet.parent] ?? []);
       p.add(parent);
-      state.terms[facet.parent] = [...p];
+      st.terms[facet.parent] = [...p];
     }
-    for (const [k, v] of Object.entries(state.terms)) if (!v.length) delete state.terms[k];
-  } else if (t.dataset.flag) {
-    const set = new Set(state.flags);
-    t.checked ? set.add(t.dataset.flag) : set.delete(t.dataset.flag);
-    state.flags = [...set];
+    for (const [k, v] of Object.entries(st.terms)) if (!v.length) delete st.terms[k];
+  } else {
+    const set = new Set(st.flags);
+    checked ? set.add(t.dataset.flag) : set.delete(t.dataset.flag);
+    st.flags = [...set];
+  }
+}
+
+function onFilterChange(e) {
+  const t = e.target;
+  if (t.dataset.field || t.dataset.flag) {
+    applyToggle(state, t, t.checked);
   } else if (t.dataset.range) {
     const field = t.dataset.range;
     const r = [...(state.ranges[field] ?? [null, null])];
@@ -475,7 +550,16 @@ function renderSkeleton(n) {
     <div class="card-body"><div class="bar" style="width:80%"></div><div class="bar" style="width:40%;height:18px"></div><div class="bar" style="width:65%"></div></div></li>`).join("");
 }
 
+// On a link to results the pre-rendered listing is hidden until JS takes over
+// (index.liquid): drop it, or show it again if it is what this page displays.
+function takeOverGrid({ keep }) {
+  if (!grid.hasAttribute("data-prerendered")) return;
+  if (!keep) grid.replaceChildren();
+  grid.removeAttribute("data-prerendered");
+}
+
 async function renderGrid(ids, token) {
+  takeOverGrid({ keep: false });
   displayedListing = null;
   $("empty").hidden = ids.length > 0;
   if (!ids.length) {
@@ -743,6 +827,7 @@ async function render({ push = true } = {}) {
   renderResultDetails(result, listing);
   if (listing) {
     if (displayedListing !== listing) grid.replaceChildren(...listing.cards);
+    takeOverGrid({ keep: true });
     displayedListing = listing;
     $("empty").hidden = listing.cards.length > 0;
   } else {
@@ -755,6 +840,7 @@ async function render({ push = true } = {}) {
   } else {
     renderPerf(result);
   }
+  if (engine && token === renderToken) prefetchNextPage(result.total);
 }
 
 // --------------------------------------------------------------- dialogs
@@ -842,6 +928,7 @@ async function boot() {
   buildSidebar();
   $("sort").value = state.sort;
   setupSearch();
+  setupPrefetch();
   loadCore().catch(() => {}); // in the background; a failure surfaces (and is retried) on first use
   window.addEventListener("popstate", () => {
     state = readUrl();

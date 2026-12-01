@@ -4,6 +4,27 @@
   <meta name="description" content="A 100% static car catalog: faceted filtering over {{ site.count | num }} listings runs in your browser with Roaring bitmaps.">
   <link rel="canonical" href="{{ site_url }}/">
   <link rel="preload" href="{{ root }}data/manifest.json" as="fetch" crossorigin>
+  <link rel="modulepreload" href="{{ root }}app.js">
+  <script>
+    // Start what the page needs now, not after app.js has run and read the manifest.
+    // A link to results (any query string) needs the index at once, and its
+    // pre-rendered newest listings are not what it shows: they are hidden, so
+    // their photos are never downloaded. The plain home page gets the index
+    // at low priority, behind its photos.
+    (() => {
+      const deepLink = location.search.length > 1;
+      if (deepLink) document.documentElement.classList.add("deep-link");
+      for (const file of {{ preload | json }}) {
+        const link = document.createElement("link");
+        link.rel = "preload";
+        link.as = "fetch";
+        link.crossOrigin = "anonymous";
+        link.href = "{{ root }}data/" + file;
+        link.fetchPriority = deepLink ? "high" : "low";
+        document.head.append(link);
+      }
+    })();
+  </script>
   <script type="module">
     // app.js is a single bundle, so a failed download (a 503 from a busy host) is
     // retried under a new URL: browsers remember a failed import for that URL.
@@ -67,7 +88,7 @@
         <p class="perf" id="perf" aria-live="off"></p>
       </div>
 
-      <ol class="grid" id="grid" aria-label="Results" data-total="{{ site.count }}">{{ entries | cards_html: root }}</ol>
+      <ol class="grid" id="grid" aria-label="Results" data-total="{{ site.count }}" data-prerendered>{{ entries | cards_html: root }}</ol>
       <p class="empty" id="empty" hidden>No cars match these filters. Try removing one.</p>
       <nav class="pager" id="pager" aria-label="Pagination"></nav>
     </main>

@@ -78,6 +78,10 @@ test("published files are immutable, the last two manifests stay complete, older
       if (seen.has(f)) assert.equal(h, seen.get(f), `a published file was modified in place: ${f}`);
       else seen.set(f, h);
     }
+    // the home page preloads exactly the current manifest's core, delta and tombstones
+    const home = readFileSync(join(out, "index.html"), "utf8");
+    const preload = JSON.parse(home.match(/for \(const file of (\[.*?\])\)/)[1]);
+    assert.deepEqual(preload, [m.core.file, m.delta?.file, m.deleted?.file].filter(Boolean));
     for (const old of published.slice(-2)) {
       for (const f of filesOf(old)) assert.ok(existsSync(join(out, "data", f)), `file of one of the last 2 manifests is gone: ${f}`);
     }

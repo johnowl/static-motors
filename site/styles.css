@@ -592,3 +592,7 @@ figure.photo img { opacity: 1; }
   .listing-grid { grid-template-columns: 1fr; gap: 16px; }
   .summary .price { font-size: 26px; }
 }
+
+/* A link to results: the pre-rendered newest listings are not what it shows.
+   display:none keeps their lazy photos from downloading (see index.liquid). */
+.deep-link .grid[data-prerendered] > * { display: none; }
