@@ -16,6 +16,7 @@ import { createGenerator, mulberry32 } from "../scripts/generate.js";
 import { openDb, recordChange, row } from "../admin/db.js";
 import { Publisher } from "../admin/worker.js";
 import { FORMAT } from "../src/format.js";
+import { loadChannels } from "../scripts/release.js";
 
 const dir = mkdtempSync(join(tmpdir(), "publish-test-"));
 const out = join(dir, "dist");
@@ -69,7 +70,7 @@ function change(n) {
 
 test("pages name the code they were built with, and the data says its format", () => {
   assert.equal(manifest().format, FORMAT);
-  for (const prefix of ["", "beta/"]) {
+  for (const prefix of Object.values(loadChannels()).map((ch) => ch.prefix ?? "")) {
     const { assets } = JSON.parse(readFileSync(join(out, prefix, "release.json"), "utf8"));
     assert.match(assets.app, /^app\.[0-9a-f]{10}\.js$/);
     assert.match(assets.css, /^styles\.[0-9a-f]{10}\.css$/);

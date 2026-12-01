@@ -141,6 +141,16 @@ A template or code change is validated on **beta** before it reaches
 | production | `/` | the approved commit (`ref` in channels.json) |
 | beta | `/beta/` | the working tree; `noindex`, and `Disallow: /beta/` in robots.txt |
 
+For now `channels.json` has production only, following the working tree
+(`"ref": "worktree"`): every push publishes it, as before channels. To turn
+beta on, add it and pin production to a commit:
+
+```json
+{ "channels": {
+  "production": { "ref": "<approved commit>", "prefix": "" },
+  "beta": { "ref": "worktree", "prefix": "beta/", "noindex": true } } }
+```
+
 A *release* is an immutable snapshot of `templates/`, `site/` and the code
 assets bundled from them, named by its content hash. Both channels read the
 same data and photos at the site root (`<meta name="data-root">`), so data

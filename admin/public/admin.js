@@ -219,11 +219,12 @@ async function loadChannels() {
   const changes = promotion.ok
     ? `<span>Approving changes ${promotion.templates.length ? promotion.templates.map((t) => `<span class="chip mono">${esc(t)}</span>`).join(" ") : "code and styles"} in production.</span>`
     : `<span class="muted">${esc(promotion.reason)}</span>`;
+  const hasBeta = channels.some((ch) => ch.name === "beta");
   $("channels").innerHTML = `<div class="channel-cards">${channels.map(card).join('<span class="arrow" aria-hidden="true">←</span>')}</div>
-    <div class="channel-actions">${changes}<span class="spacer"></span>
+    ${!hasBeta ? '<div class="channel-actions"><span class="muted">Production follows the working tree. Add a beta channel to channels.json to validate template changes before they reach production.</span></div>' : `<div class="channel-actions">${changes}<span class="spacer"></span>
       ${busy ? `<span class="muted">${pending.map((p) => `${p.kind} #${p.id} ${p.status}`).join(", ")}…</span>` : ""}
       <button data-channel="beta" ${busy ? "disabled" : ""}>Publish working tree to beta</button>
-      <button class="primary" data-channel="promote" ${busy || !promotion.ok ? "disabled" : ""}>Approve beta → production</button></div>`;
+      <button class="primary" data-channel="promote" ${busy || !promotion.ok ? "disabled" : ""}>Approve beta → production</button></div>`}`;
 }
 $("channels").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-channel]");
