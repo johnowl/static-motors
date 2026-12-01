@@ -68,14 +68,16 @@ function change(n) {
 }
 
 test("pages name the code they were built with, and the data says its format", () => {
-  const m = manifest();
-  assert.equal(m.format, FORMAT);
-  assert.match(m.assets.app, /^app\.[0-9a-f]{10}\.js$/);
-  assert.match(m.assets.css, /^styles\.[0-9a-f]{10}\.css$/);
-  for (const name of Object.values(m.assets)) assert.ok(existsSync(join(out, name)), `${name} is published`);
-  const home = readFileSync(join(out, "index.html"), "utf8");
-  assert.ok(home.includes(`href="${m.assets.app}"`) && home.includes(`new URL("${m.assets.app}"`), "home loads its own bundle");
-  assert.ok(home.includes(`href="${m.assets.css}"`), "home links its own stylesheet");
+  assert.equal(manifest().format, FORMAT);
+  for (const prefix of ["", "beta/"]) {
+    const { assets } = JSON.parse(readFileSync(join(out, prefix, "release.json"), "utf8"));
+    assert.match(assets.app, /^app\.[0-9a-f]{10}\.js$/);
+    assert.match(assets.css, /^styles\.[0-9a-f]{10}\.css$/);
+    for (const name of Object.values(assets)) assert.ok(existsSync(join(out, prefix, name)), `/${prefix}${name} is published`);
+    const home = readFileSync(join(out, prefix, "index.html"), "utf8");
+    assert.ok(home.includes(`href="${assets.app}"`) && home.includes(`new URL("${assets.app}"`), "home loads its own bundle");
+    assert.ok(home.includes(`href="${assets.css}"`), "home links its own stylesheet");
+  }
   assert.ok(!existsSync(`${out}.next`) && !existsSync(`${out}.old`), "the build was swapped in");
 });
 
@@ -115,7 +117,6 @@ test("published files are immutable, the last two manifests stay complete, older
   assert.deepEqual(stale, []);
   assert.ok(!existsSync(join(out, "data/index")), "the full build's generation is gone after two merges");
   assert.ok(published.at(-1).generation >= 3);
-  assert.deepEqual(published.at(-1).assets, published[0].assets, "merges keep the code assets");
 });
 
 test.after(() => {

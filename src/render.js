@@ -7,6 +7,7 @@
 // has a status. A condition that was evaluated is a dependency even when its
 // branch did not render, which makes the recorded set complete for that output.
 
+import { upFrom } from "../scripts/release.js";
 import { cardHtml } from "./card.js";
 import { Liquid } from "liquidjs";
 import { thumbHashToDataURL } from "thumbhash";
@@ -27,7 +28,12 @@ export function templateClosure(root, name, seen = new Set()) {
   return seen;
 }
 
-export function createRenderer({ root = "templates", manifest, site, siteUrl, image }) {
+/**
+ * root: the templates directory (of a release). siteUrl: the site's base URL.
+ * channel: { name, prefix, noindex } — pages are published under prefix, while
+ * data and photos live at the site root and are shared by every channel.
+ */
+export function createRenderer({ root = "templates", manifest, site, siteUrl, image, channel = { name: "production", prefix: "" }, assets }) {
   const liquid = new Liquid({ root, extname: ".liquid", cache: true, strictFilters: true });
   let reads = null; // the Set being filled by the render in progress (renders are synchronous)
   const record = (entity, field) => {
@@ -51,9 +57,9 @@ export function createRenderer({ root = "templates", manifest, site, siteUrl, im
     return labelMaps.get(field)?.get(String(raw)) ?? String(raw ?? "");
   };
   liquid.registerFilter("label", label);
-  liquid.registerFilter("cards_html", (entries, root) => entries.map(({ car, id }, i) => cardHtml(
+  liquid.registerFilter("cards_html", (entries, root, dataRoot = root) => entries.map(({ car, id }, i) => cardHtml(
     track(`car:${car.id}`, car), id, { image, label: (field, raw) => label(raw, field),
-      root, eager: i < 3, link: manifest.pages !== false }
+      root, dataRoot, eager: i < 3, link: manifest.pages !== false }
   )).join(""));
   liquid.registerFilter("eur", (v) => eur.format(v));
   liquid.registerFilter("num", (v) => num.format(v));
@@ -86,18 +92,24 @@ export function createRenderer({ root = "templates", manifest, site, siteUrl, im
     }
   }
 
-  // code assets by content hash (scripts/bundle.js); older manifests had none
-  const assets = manifest.assets ?? { app: "app.js", css: "styles.css" };
-  const common = { site: track("site", site), site_url: siteUrl, image, assets };
+  // paths: `root` leads to the channel's pages and code, `data_root` to the
+  // shared data and photos; URLs likewise (site_url / data_url)
+  const prefix = channel.prefix ?? "";
+  const up = upFrom(prefix);
+  const common = {
+    site: track("site", site), site_url: `${siteUrl}/${prefix}`.replace(/\/$/, ""), data_url: siteUrl, image,
+    assets: assets ?? manifest.assets ?? { app: "app.js", css: "styles.css" },
+    channel: { name: channel.name, noindex: Boolean(channel.noindex) },
+  };
 
   return {
     renderHome: (records) => render("index", {
-      ...common, root: "", home: "./",
+      ...common, root: "", data_root: up, home: "./",
       entries: records.slice(0, manifest.pageSize).map((car, id) => ({ car, id })),
       // files the page will need right away, so the browser can start them with the HTML
       preload: [manifest.core.file, manifest.delta?.file, manifest.deleted?.file].filter(Boolean),
       item_name: records.length === 1 ? (manifest.itemName?.one ?? "item") : (manifest.itemName?.other ?? "items"),
     }),
-    renderCar: (car) => render("car", { ...common, car: track(`car:${car.id}`, car), root: "../", home: "../" }),
+    renderCar: (car) => render("car", { ...common, car: track(`car:${car.id}`, car), root: "../", data_root: `../${up}`, home: "../" }),
   };
 }

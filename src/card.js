@@ -5,11 +5,11 @@ const eur = new Intl.NumberFormat("en", { style: "currency", currency: "EUR", ma
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // Interactive cards can show a ThumbHash preview while the photo loads.
-function carVisual(car, { image, label, root, eager }) {
+function carVisual(car, { image, label, dataRoot, eager }) {
   const alt = `${label("color", car.color)} ${car.title ?? label("body_type", car.body_type)}`;
   if (!image || !car.id) return carIllustration(car, esc(alt));
   const { path, width, height } = image;
-  return `<img src="${esc(root + path.replace("{id}", car.id))}" width="${width}" height="${height}" alt="${esc(alt)}"
+  return `<img src="${esc(dataRoot + path.replace("{id}", car.id))}" width="${width}" height="${height}" alt="${esc(alt)}"
     loading="${eager ? "eager" : "lazy"}" decoding="async" onerror="this.remove()">`;
 }
 
@@ -23,14 +23,15 @@ function placeholderStyle(car, thumbHashToDataURL) {
   }
 }
 
-export function cardHtml(car, id, { image, label, root = "", eager = false, thumbHashToDataURL, link = true }) {
+/** root: where the channel's pages are (links); dataRoot: where the shared photos are. */
+export function cardHtml(car, id, { image, label, root = "", dataRoot = root, eager = false, thumbHashToDataURL, link = true }) {
   const tag = car.condition !== "used" ? `<span class="tag">${esc(label("condition", car.condition))}</span>` : "";
   const reg = car.first_registration.split("-").reverse().join("/");
   const href = car.id ? `${root}car/${car.id}.html` : "#";
   // Without per-car pages (e.g. a size-limited host) the card is not a link.
   const [open, close] = link ? [`<a class="card-link" href="${esc(href)}">`, "</a>"] : ['<div class="card-link">', "</div>"];
   return `<li class="card${link ? "" : " static"}" data-doc="${id}">${open}
-    <div class="stage photo"${placeholderStyle(car, thumbHashToDataURL)}>${tag}${carVisual(car, { image, label, root, eager })}</div>
+    <div class="stage photo"${placeholderStyle(car, thumbHashToDataURL)}>${tag}${carVisual(car, { image, label, dataRoot, eager })}</div>
     <div class="card-body">
       <h3>${esc(car.title)}</h3>
       <div class="price-row"><span class="price">${eur.format(car.price_eur)}</span>

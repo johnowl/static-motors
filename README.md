@@ -131,6 +131,35 @@ finished, with the coalesced outbox and what was written), **Dependencies**
 (the tree of files built from a vehicle, plus a "what if this field changes"
 simulator).
 
+## Channels: beta and production
+
+A template or code change is validated on **beta** before it reaches
+**production** (`channels.json`, `scripts/release.js`):
+
+| Channel | Path | Runs |
+|---|---|---|
+| production | `/` | the approved commit (`ref` in channels.json) |
+| beta | `/beta/` | the working tree; `noindex`, and `Disallow: /beta/` in robots.txt |
+
+A *release* is an immutable snapshot of `templates/`, `site/` and the code
+assets bundled from them, named by its content hash. Both channels read the
+same data and photos at the site root (`<meta name="data-root">`), so data
+events reach both: the publisher re-renders the affected pages in each
+channel with its own templates and dependency index
+(`state/channels/<name>/deps`).
+
+In the control panel (Jobs tab):
+
+1. edit templates or styles, then **Publish working tree to beta**: only the
+   pages that used a changed template are re-rendered (every page if the code
+   or styles changed); open `/beta/` and check;
+2. commit, publish to beta again, then **Approve beta → production**:
+   production switches to the very same release and `channels.json` records
+   its commit — commit and push it, and the Pages build publishes the same.
+
+A release that reads another data format (`src/format.js`) than the data
+being published is refused.
+
 ## Proofs
 
 `proofs/` checks the design formally (Lean 4 and TLA+):

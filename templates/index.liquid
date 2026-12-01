@@ -3,7 +3,8 @@
 {% block head %}
   <meta name="description" content="A 100% static car catalog: faceted filtering over {{ site.count | num }} listings runs in your browser with Roaring bitmaps.">
   <link rel="canonical" href="{{ site_url }}/">
-  <link rel="preload" href="{{ root }}data/manifest.json" as="fetch" crossorigin>
+  <meta name="data-root" content="{{ data_root }}">
+  <link rel="preload" href="{{ data_root }}data/manifest.json" as="fetch" crossorigin>
   <link rel="modulepreload" href="{{ root }}{{ assets.app }}">
   <script>
     // Start what the page needs now, not after app.js has run and read the manifest.
@@ -19,7 +20,7 @@
         link.rel = "preload";
         link.as = "fetch";
         link.crossOrigin = "anonymous";
-        link.href = "{{ root }}data/" + file;
+        link.href = "{{ data_root }}data/" + file;
         link.fetchPriority = deepLink ? "high" : "low";
         document.head.append(link);
       }
@@ -104,7 +105,7 @@
         <p class="perf" id="perf" aria-live="off"></p>
       </div>
 
-      <ol class="grid" id="grid" aria-label="Results" data-total="{{ site.count }}" data-prerendered>{{ entries | cards_html: root }}</ol>
+      <ol class="grid" id="grid" aria-label="Results" data-total="{{ site.count }}" data-prerendered>{{ entries | cards_html: root, data_root }}</ol>
       <p class="empty" id="empty" hidden>No cars match these filters. Try removing one.</p>
       <nav class="pager" id="pager" aria-label="Pagination"></nav>
     </main>

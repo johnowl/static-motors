@@ -39,7 +39,7 @@ const { records } = loadRecords(input, schema);
 const original = new Map(records.map((r) => [r.id, r]));
 const current = new Map(records.map((r) => [r.id, structuredClone(r)]));
 const position = new Map(records.map((r, i) => [r.id, i])); // doc position used by cards/docs chunks
-const deps = DepsIndex.load(join(stateDir, "deps"));
+const deps = DepsIndex.load(join(stateDir, "channels/production/deps"));
 const t1 = performance.now();
 
 // ------------------------------------------------------------ 1. events
@@ -229,7 +229,7 @@ if (args.apply) {
       }
     }
   }
-  deps.save(join(stateDir, "deps"));
+  deps.save(join(stateDir, "channels/production/deps"));
   const lines = [...current.values()].sort((a, b) => a.id - b.id).map(({ thumb, ...r }) => JSON.stringify(r));
   writeFileSync(input, lines.join("\n") + "\n");
   console.log(`\nApplied: ${n(rebuilt.length)} pages written to ${out}/, dependencies and hashes saved, ${input} updated.`);

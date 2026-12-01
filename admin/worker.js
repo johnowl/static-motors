@@ -48,6 +48,8 @@ import { buildIndex } from "../src/indexer.js";
 import { baseSortState, buildDelta } from "../src/segments.js";
 import { loadThumbs, siteData } from "../scripts/data.js";
 import { Scheduler } from "../src/control.js";
+import { FORMAT } from "../src/format.js";
+import { changedTemplates, installRelease, loadChannels, materialize, openRelease, saveChannels } from "../scripts/release.js";
 import { row, setMeta } from "./db.js";
 
 const KEEP = 2; // versions and generations kept on disk (Keep in proofs/tla/Publish.tla)
@@ -74,8 +76,8 @@ const PHOTO_FIELDS = new Set(["color", "body_type"]); // the synthetic photo is 
 const newestFirst = (a, b) => (a.listed_at !== b.listed_at ? (a.listed_at < b.listed_at ? 1 : -1) : b.id - a.id);
 
 export class Publisher {
-  constructor({ db, schema, out = "dist", stateDir = "state", siteUrl = "http://localhost:4173", quietMs = 3000, maxWaitMs = 20000, control = {}, autoMerge = true }) {
-    Object.assign(this, { db, schema, out, stateDir, siteUrl, autoMerge });
+  constructor({ db, schema, out = "dist", stateDir = "state", siteUrl = "http://localhost:4173", quietMs = 3000, maxWaitMs = 20000, control = {}, autoMerge = true, channelsFile }) {
+    Object.assign(this, { db, schema, out, stateDir, siteUrl, autoMerge, channelsFile });
     this.control = new Scheduler({ quietMs, maxWaitMs, ...control });
     this.busy = false;
     this.reload();
@@ -87,7 +89,7 @@ export class Publisher {
   /** (Re)loads what the last full build or merge produced. */
   reload() {
     this.manifest = JSON.parse(readFileSync(join(this.out, "data/manifest.json"), "utf8"));
-    this.deps = DepsIndex.load(join(this.stateDir, "deps"));
+    this.channels = this.loadChannelState();
     const orderFile = join(this.stateDir, "doc-order.json");
     this.docOrder = existsSync(orderFile)
       ? JSON.parse(readFileSync(orderFile, "utf8"))
@@ -174,6 +176,8 @@ export class Publisher {
     try {
       const summary = job.kind === "full_build" ? await this.fullBuild(job)
         : job.kind === "merge" || job.kind === "compact" ? this.merge(job)
+        : job.kind === "beta" ? this.publishBeta()
+        : job.kind === "promote" ? this.promote()
         : this.update(job);
       summary.ms = Date.now() - started;
       this.db.prepare("UPDATE jobs SET status = 'finished', finished_at = ?, summary = ? WHERE id = ?").run(Date.now(), JSON.stringify(summary), job.id);
@@ -205,7 +209,7 @@ export class Publisher {
       }
       const car = this.car(item.car_id);
       if (!car) continue;
-      if (item.op === "create" || !this.deps.byPath.has(`car/${car.id}.html`)) {
+      if (item.op === "create" || !this.published(car.id)) {
         created.push(car);
         if (!existsSync(this.photoPath(car.id))) photos.push(car);
         continue;
@@ -229,57 +233,47 @@ export class Publisher {
     const t2 = performance.now();
 
     const count = this.db.prepare("SELECT COUNT(*) AS n FROM cars").get().n;
-    const renderer = createRenderer({ manifest: this.manifest, site: siteData(this.schema, count), siteUrl: this.siteUrl, image: this.schema.image });
-    const rereads = new Map();
-    const written = [];
-    let unchanged = 0;
-    let bytes = 0;
-    const publish = (outputId, path, page) => {
-      rereads.set(outputId, page);
-      if (hashOf(page.html) === this.deps.outputs[outputId].hash) {
-        unchanged++;
-        return;
-      }
-      writeAtomic(join(this.out, path), page.html);
-      this.deps.outputs[outputId].hash = hashOf(page.html);
-      bytes += gzipSync(page.html).length;
-      written.push(path);
-    };
     const withPages = this.manifest.pages !== false;
-
-    // pages that read a changed field
-    const affected = this.deps.affected(changes);
-    affected.forEach((outputId) => {
-      const { path } = this.deps.outputs[outputId];
-      const id = Number(path.match(/^car\/(\d+)\.html$/)?.[1]);
-      if (!id || deleted.includes(id)) return; // the home page is handled below
-      const car = this.car(id);
-      if (car) publish(outputId, path, renderer.renderCar(car));
-    });
-    // new cars get a page and a node in the dependency index
-    for (const car of withPages ? created : []) {
-      const path = `car/${car.id}.html`;
-      const page = renderer.renderCar(car);
-      const outputId = this.deps.byPath.get(path) ?? this.deps.appendOutput(path, "car", "");
-      publish(outputId, path, page);
-    }
-    // removed cars: page, dependency edges, photo, sitemap entry
-    const noReads = { reads: new Set(), templates: [] };
-    for (const id of deleted) {
-      const path = `car/${id}.html`;
-      rmSync(join(this.out, path), { force: true });
-      const outputId = this.deps.byPath.get(path);
-      if (outputId !== undefined) {
-        this.deps.outputs[outputId].hash = "deleted";
-        rereads.set(outputId, noReads); // drops it from every dependency bitmap
+    // every channel re-renders, with its own templates, the pages that read a change
+    const acc = { written: [], unchanged: 0, bytes: 0, candidates: 0 };
+    const renderers = new Map(this.channels.map((ch) => [ch, this.rendererFor(ch, count)]));
+    const rereads = new Map(this.channels.map((ch) => [ch, new Map()]));
+    for (const ch of this.channels) {
+      const renderer = renderers.get(ch);
+      const publish = (outputId, path, page) => this.publishPage(ch, acc, rereads.get(ch), outputId, path, page);
+      const affected = ch.deps.affected(changes);
+      acc.candidates += affected.size;
+      affected.forEach((outputId) => {
+        const { path } = ch.deps.outputs[outputId];
+        const id = Number(path.match(/^car\/(\d+)\.html$/)?.[1]);
+        if (!id || deleted.includes(id)) return; // the home page is handled below
+        const car = this.car(id);
+        if (car) publish(outputId, path, renderer.renderCar(car));
+      });
+      // new cars get a page and a node in the dependency index
+      for (const car of withPages ? created : []) {
+        const path = `car/${car.id}.html`;
+        const outputId = ch.deps.byPath.get(path) ?? ch.deps.appendOutput(path, "car", "");
+        publish(outputId, path, renderer.renderCar(car));
       }
-      written.push(`${path} (removed)`);
+      // removed cars: page and dependency edges
+      for (const id of deleted) {
+        const path = `car/${id}.html`;
+        const outputId = ch.deps.byPath.get(path);
+        if (outputId === undefined) continue;
+        rmSync(join(this.out, ch.prefix, path), { force: true });
+        ch.deps.outputs[outputId].hash = "deleted";
+        rereads.get(ch).set(outputId, { reads: new Set(), templates: [] }); // drops it from every dependency bitmap
+        acc.written.push(`${ch.prefix}${path} (removed)`);
+      }
     }
+    // shared by the channels: photos and the sitemaps (production's)
     if (deleted.length) {
       this.removePhotos(deleted);
-      written.push(...this.removeFromSitemaps(deleted));
+      acc.written.push(...this.removeFromSitemaps(deleted));
     }
-    if (created.length && withPages) written.push(...this.addToSitemap(created));
+    if (created.length && withPages) acc.written.push(...this.addToSitemap(created));
+    const { written } = acc;
     const t3 = performance.now();
 
     // the index: cars added or changed join the delta segment; their base
@@ -294,16 +288,19 @@ export class Publisher {
     let segments = null;
     if (changes.length || created.length || deleted.length) {
       segments = this.publishSegments();
-      bytes += segments.bytes;
+      acc.bytes += segments.bytes;
       written.push(...segments.files);
     }
     // the home page depends on a *query* (newest listings), not only on fields,
     // and preloads the files of the manifest just published: it is re-evaluated
     // on every job, after the switch, and published only if its bytes changed
-    const home = this.homePage(renderer);
-    if (home) publish(home.outputId, "index.html", home.page);
-    this.deps.replaceReads(rereads);
-    this.deps.save(join(this.stateDir, "deps"));
+    for (const ch of this.channels) {
+      const home = this.homePage(ch, renderers.get(ch));
+      if (home) this.publishPage(ch, acc, rereads.get(ch), home.outputId, "index.html", home.page);
+      ch.deps.replaceReads(rereads.get(ch));
+      ch.deps.save(ch.depsDir);
+    }
+    const { unchanged, bytes } = acc;
     const t4 = performance.now();
 
     return {
@@ -316,7 +313,7 @@ export class Publisher {
       created: created.map((c) => c.id),
       deleted,
       photos: photos.length,
-      candidates: affected.size,
+      candidates: acc.candidates,
       written,
       unchanged,
       bytesGzip: bytes,
@@ -325,9 +322,136 @@ export class Publisher {
     };
   }
 
+  // ---------------------------------------------------------- channels
+
+  /** What each channel runs, as the last build or promotion published it. */
+  loadChannelState() {
+    return Object.entries(loadChannels(this.channelsFile)).map(([name, channel]) => {
+      const prefix = channel.prefix ?? "";
+      const file = join(this.out, prefix, "release.json");
+      if (!existsSync(file)) throw new Error(`${file} is missing: ${this.out} was built before channels existed, rebuild it (npm run build)`);
+      const running = JSON.parse(readFileSync(file, "utf8"));
+      const depsDir = join(this.stateDir, "channels", name, "deps");
+      return {
+        name, ...channel, prefix, depsDir,
+        release: openRelease(join(this.stateDir, "releases", running.id)),
+        deps: DepsIndex.load(depsDir),
+      };
+    });
+  }
+
+  channel(name) {
+    return this.channels.find((ch) => ch.name === name);
+  }
+
+  /** The production channel's dependency index (the panel's Dependencies tab). */
+  get deps() {
+    return (this.channel("production") ?? this.channels[0]).deps;
+  }
+
+  rendererFor(ch, count = this.db.prepare("SELECT COUNT(*) AS n FROM cars").get().n) {
+    return createRenderer({
+      root: ch.release.templatesDir, manifest: this.manifest, site: siteData(this.schema, count),
+      siteUrl: this.siteUrl, image: this.schema.image, channel: ch, assets: ch.release.assets,
+    });
+  }
+
+  /** Writes a channel's page if its bytes changed (early cutoff) and records what it read. */
+  publishPage(ch, acc, rereads, outputId, path, page) {
+    rereads.set(outputId, page);
+    const hash = hashOf(page.html);
+    if (hash === ch.deps.outputs[outputId].hash) {
+      acc.unchanged++;
+      return;
+    }
+    writeAtomic(join(this.out, ch.prefix, path), page.html);
+    ch.deps.outputs[outputId].hash = hash;
+    acc.bytes += gzipSync(page.html).length;
+    acc.written.push(ch.prefix + path);
+  }
+
+  /** Whether a car is in the published data (the base index or the delta). */
+  published(id) {
+    return this.position.has(id) || Boolean(this.db.prepare("SELECT 1 FROM delta WHERE id = ?").get(id));
+  }
+
+  /**
+   * Points a channel at a release and re-renders its pages: all of them when the
+   * code or styles changed (every page names them), otherwise only those that
+   * used a changed template (the dependency index knows). Early cutoff skips
+   * pages whose bytes did not change.
+   */
+  installChannel(ch, release) {
+    const t0 = performance.now();
+    const previous = ch.release;
+    const templates = changedTemplates(previous, release);
+    const everything = JSON.stringify(previous.assets) !== JSON.stringify(release.assets);
+    installRelease(release, join(this.out, ch.prefix), { legacyAliases: ch.prefix === "" });
+    ch.release = release;
+    const renderer = this.rendererFor(ch);
+    const targets = new Set();
+    ch.deps.outputs.forEach((o, id) => {
+      if (o.hash !== "deleted" && (everything || templates.some((t) => ch.deps.usersOfTemplate(t).has(id)))) targets.add(id);
+    });
+    const acc = { written: [], unchanged: 0, bytes: 0 };
+    const rereads = new Map();
+    for (const outputId of targets) {
+      const { path } = ch.deps.outputs[outputId];
+      if (path === "index.html") {
+        const home = this.homePage(ch, renderer);
+        if (home) this.publishPage(ch, acc, rereads, outputId, path, home.page);
+        continue;
+      }
+      const car = this.car(Number(path.match(/^car\/(\d+)\.html$/)?.[1]));
+      if (car) this.publishPage(ch, acc, rereads, outputId, path, renderer.renderCar(car));
+    }
+    ch.deps.replaceReads(rereads);
+    ch.deps.save(ch.depsDir);
+    return {
+      channel: ch.name, from: previous.id, to: release.id, sha: release.sha, dirty: release.dirty,
+      templates, assetsChanged: everything, rendered: targets.size, written: acc.written.length, unchanged: acc.unchanged,
+      bytesGzip: acc.bytes, ms: performance.now() - t0,
+    };
+  }
+
+  /** Publishes the working tree to the beta channel. */
+  publishBeta() {
+    const beta = this.channel("beta");
+    if (!beta) throw new Error("no beta channel in channels.json");
+    const release = materialize(beta, { cacheDir: join(this.stateDir, "releases") });
+    if (release.format !== FORMAT) throw new Error(`the working tree reads data format ${release.format}; the published data is format ${FORMAT}`);
+    return this.installChannel(beta, release);
+  }
+
+  /** Whether beta can be approved, and why not. */
+  promotion() {
+    const beta = this.channel("beta");
+    const production = this.channel("production");
+    if (!beta || !production) return { ok: false, reason: "channels.json needs a beta and a production channel" };
+    if (beta.release.id === production.release.id) return { ok: false, reason: "production already runs this release" };
+    if (beta.release.dirty || !beta.release.sha) return { ok: false, reason: "beta has uncommitted changes: commit them and publish to beta again" };
+    return { ok: true, templates: changedTemplates(production.release, beta.release) };
+  }
+
+  /** Approves beta: production runs the same release, and channels.json records its commit. */
+  promote({ requireCommit = true } = {}) {
+    const check = this.promotion();
+    if (!check.ok && (requireCommit || !/uncommitted/.test(check.reason))) throw new Error(check.reason);
+    const beta = this.channel("beta");
+    const production = this.channel("production");
+    const summary = this.installChannel(production, beta.release);
+    if (beta.release.sha && !beta.release.dirty) {
+      const channels = loadChannels(this.channelsFile);
+      channels.production.ref = beta.release.sha;
+      saveChannels(channels, this.channelsFile);
+      production.ref = beta.release.sha;
+    }
+    return summary;
+  }
+
   /** The home page as of now: the newest listings, and preload hints for the current manifest. */
-  homePage(renderer) {
-    const outputId = this.deps.byPath.get("index.html");
+  homePage(ch, renderer) {
+    const outputId = ch.deps.byPath.get("index.html");
     if (outputId === undefined) return null;
     const top = this.db.prepare("SELECT id FROM cars ORDER BY listed_at DESC, id DESC LIMIT ?").all(this.manifest.pageSize).map((r) => this.car(r.id));
     return { outputId, page: renderer.renderHome(top) };
@@ -462,7 +586,6 @@ export class Publisher {
     }
     prefixManifest(manifest, prefix);
     manifest.generation = generation;
-    manifest.assets = this.manifest.assets; // code assets do not change with the data
     writeAtomic(join(dataDir, "manifest.json"), JSON.stringify(manifest)); // last: the switch
     this.manifest = manifest;
     this.prune();
@@ -470,13 +593,14 @@ export class Publisher {
     writeFileSync(join(this.stateDir, "base-sort.json"), JSON.stringify(baseSortState(records, this.schema)));
     this.db.prepare("DELETE FROM delta").run();
     this.reload();
-    // the home page preloads the base index: point it at the new generation
-    const home = this.homePage(createRenderer({ manifest: this.manifest, site: siteData(this.schema, records.length), siteUrl: this.siteUrl, image: this.schema.image }));
-    if (home && hashOf(home.page.html) !== this.deps.outputs[home.outputId].hash) {
-      writeAtomic(join(this.out, "index.html"), home.page.html);
-      this.deps.outputs[home.outputId].hash = hashOf(home.page.html);
-      this.deps.replaceReads(new Map([[home.outputId, home.page]]));
-      this.deps.save(join(this.stateDir, "deps"));
+    // the home pages preload the base index: point them at the new generation
+    for (const ch of this.channels) {
+      const home = this.homePage(ch, this.rendererFor(ch, records.length));
+      if (!home) continue;
+      const rereads = new Map();
+      this.publishPage(ch, { written: [], unchanged: 0, bytes: 0 }, rereads, home.outputId, "index.html", home.page);
+      ch.deps.replaceReads(rereads);
+      ch.deps.save(ch.depsDir);
     }
     return { cars: records.length, foldedDelta: before.delta, purgedTombstones: before.tombstones, files: written, indexBytesGzip: indexBytes, mergeMs: performance.now() - t0 };
   }
@@ -529,7 +653,10 @@ export class Publisher {
     const lines = this.db.prepare("SELECT data FROM cars ORDER BY id").all().map((r) => r.data);
     writeFileSync("data/cars.jsonl", lines.join("\n") + "\n");
     const output = await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, ["scripts/build.js", "--in", "data/cars.jsonl", "--out", this.out, "--state", this.stateDir, "--site-url", this.siteUrl]);
+      const args = ["scripts/build.js", "--in", "data/cars.jsonl", "--out", this.out, "--state", this.stateDir, "--site-url", this.siteUrl];
+      if (this.manifest.pages === false) args.push("--pages", "none");
+      if (this.channelsFile) args.push("--channels", this.channelsFile);
+      const child = spawn(process.execPath, args);
       let log = "";
       child.stdout.on("data", (d) => (log += d));
       child.stderr.on("data", (d) => (log += d));

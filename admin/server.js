@@ -159,6 +159,27 @@ route("POST", /^\/api\/jobs\/(\d+)\/run$/, (req, url, [id]) => {
   return { ok: true };
 });
 
+// ------------------------------------------------------------- channels
+
+route("GET", /^\/api\/channels$/, () => {
+  const site = `http://localhost:${SITE_PORT}/`;
+  return {
+    channels: publisher.channels.map((ch) => ({
+      name: ch.name, prefix: ch.prefix, url: SITE_PORT ? site + ch.prefix : null, noindex: Boolean(ch.noindex), ref: ch.ref,
+      release: { id: ch.release.id, sha: ch.release.sha, dirty: ch.release.dirty, format: ch.release.format, created: ch.release.created, assets: ch.release.assets },
+    })),
+    promotion: publisher.promotion(),
+    pending: db.prepare("SELECT id, kind, status FROM jobs WHERE kind IN ('beta', 'promote') AND status IN ('waiting', 'running')").all(),
+  };
+});
+
+route("POST", /^\/api\/channels\/(beta|promote)$/, (req, url, [kind]) => {
+  if (kind === "promote" && !publisher.promotion().ok) return [409, { error: publisher.promotion().reason }];
+  const now = Date.now();
+  const id = db.prepare("INSERT INTO jobs (kind, status, created_at, last_event_at, force) VALUES (?, 'waiting', ?, ?, 1)").run(kind, now, now).lastInsertRowid;
+  return [201, { id: Number(id) }];
+});
+
 route("POST", /^\/api\/jobs\/(full-build|merge|compact)$/, (req, url, [kind]) => {
   const now = Date.now();
   const id = db.prepare("INSERT INTO jobs (kind, status, created_at, last_event_at) VALUES (?, 'waiting', ?, ?)")
@@ -178,7 +199,7 @@ route("GET", /^\/api\/deps\/overview$/, () => {
     templates: roots.map((root) => ({
       root: `${root}.liquid`,
       outputs: count(deps.templates, `${root}.liquid`),
-      files: [...templateClosure("templates", root)].map((file) => ({ file, outputs: count(deps.templates, file) })),
+      files: [...templateClosure(publisher.channel("production")?.release.templatesDir ?? "templates", root)].map((file) => ({ file, outputs: count(deps.templates, file) })),
     })),
     fields: [...deps.fields.keys()].map((key) => ({ key, outputs: count(deps.fields, key) })).sort((a, b) => b.outputs - a.outputs),
   };

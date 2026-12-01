@@ -5,8 +5,8 @@
 {%- if car.seller_type == "dealer" %}{% assign seller = car.seller_name %}{% else %}{% assign seller = "Private seller" %}{% endif -%}
 {%- if car.condition == "used" %}{% assign condition_word = "Used" %}{% else %}{% assign condition_word = car.condition | label: "condition" %}{% endif -%}
 {%- assign page_url = site_url | append: "/car/" | append: car.id | append: ".html" -%}
-{%- assign image_src = car.id | image_path | prepend: root -%}
-{%- assign image_abs = car.id | image_path | prepend: "/" | prepend: site_url -%}
+{%- assign image_src = car.id | image_path | prepend: data_root -%}
+{%- assign image_abs = car.id | image_path | prepend: "/" | prepend: data_url -%}
 {%- assign country_name = car.country | label: "country" -%}
 {%- capture page_title %}{{ car.title }} · {{ car.price_eur | eur }}{% endcapture -%}
 {%- capture description -%}

@@ -40,7 +40,8 @@ mkdirSync(join(RUN, "state"), { recursive: true });
 clone("dist", join(RUN, "dist"));
 rmSync(join(RUN, "dist/img"), { force: true }); // the clone's symlink would point at the real photos
 clone("data/img", join(RUN, "img"));
-clone("state/deps", join(RUN, "state/deps"));
+clone("state/channels", join(RUN, "state/channels"));
+clone("state/releases", join(RUN, "state/releases"));
 clone("state/doc-order.json", join(RUN, "state/doc-order.json"));
 await new Database("state/admin.db", { readonly: true }).backup(join(RUN, "state/admin.db"));
 console.log(`  done in ${((performance.now() - t) / 1000).toFixed(0)} s\n`);

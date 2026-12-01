@@ -3,6 +3,9 @@
 # GitHub Pages sites are limited to 1 GB, so the public build keeps all
 # 100,000 cars with filtering and search, renders card-sized photos (320 px,
 # ~6 KB each) and skips the per-car HTML pages (--pages none).
+#
+# Two channels (channels.json): production at / runs the approved commit,
+# beta at /beta/ runs this commit; both read the same data.
 
 name: Deploy to GitHub Pages
 
@@ -29,6 +32,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # production is built from the commit named in channels.json
 
       - uses: actions/setup-node@v4
         with:

@@ -1,0 +1,13 @@
+{
+  "channels": {
+    "production": {
+      "ref": "2a109f53124fe363ffdb7a2fe65fb92af54a7464",
+      "prefix": ""
+    },
+    "beta": {
+      "ref": "worktree",
+      "prefix": "beta/",
+      "noindex": true
+    }
+  }
+}

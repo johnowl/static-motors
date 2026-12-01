@@ -5,7 +5,7 @@
 //   2. index/core.bin (facet bitmaps) downloads in the background.
 //   3. range/sort files are fetched only when a range filter or sort needs them.
 
-// Bundled into a single dist/app.js by scripts/bundle.js (one request that can be
+// Bundled into a single app.<hash>.js by scripts/release.js (one request that can be
 // retried as a whole; see the loader in templates/index.liquid).
 import { CatalogEngine, mergeDeltaIntoManifest } from "../src/engine.js";
 import { PAINT } from "../src/car-art.js";
@@ -13,8 +13,11 @@ import { thumbHashToDataURL } from "thumbhash";
 import { cardHtml } from "../src/card.js";
 import { FORMAT } from "../src/format.js";
 
+// The channel's pages and code live next to app.js; the data and the photos
+// are shared by every channel at the site root (<meta name="data-root">).
 const siteRoot = new URL("./", import.meta.url);
-const DATA = new URL("data/", siteRoot).href;
+const dataRoot = new URL(document.querySelector('meta[name="data-root"]')?.content || "./", location.href);
+const DATA = new URL("data/", dataRoot).href;
 const $ = (id) => document.getElementById(id);
 const num = new Intl.NumberFormat("en");
 const eur = new Intl.NumberFormat("en", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
@@ -571,7 +574,7 @@ async function renderGrid(ids, token) {
   const cars = await loadCards(ids);
   clearTimeout(slow);
   if (token !== renderToken) return;
-  $("grid").innerHTML = cars.map((c, i) => cardHtml(c, ids[i], { image: manifest.image, label, root: siteRoot.href, thumbHashToDataURL, link: manifest.pages !== false })).join("");
+  $("grid").innerHTML = cars.map((c, i) => cardHtml(c, ids[i], { image: manifest.image, label, root: siteRoot.href, dataRoot: dataRoot.href, thumbHashToDataURL, link: manifest.pages !== false })).join("");
 }
 
 function renderPager(total) {

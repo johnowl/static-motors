@@ -203,10 +203,45 @@ $("new-car").addEventListener("click", () => openEditor(null));
 const open = new Set();
 let jobsData;
 
+// ------------------------------------------------------------- channels
+
+const short = (sha) => (sha ? sha.slice(0, 7) : "no commit");
+async function loadChannels() {
+  const { channels, promotion, pending } = await api("channels");
+  const busy = pending.length > 0;
+  const card = (ch) => `<div class="channel">
+      <div class="channel-head"><strong>${esc(ch.name)}</strong> <span class="muted mono">/${esc(ch.prefix)}</span>
+        ${ch.noindex ? '<span class="chip">noindex</span>' : ""}
+        ${ch.url ? `<a href="${esc(ch.url)}" target="_blank" rel="noopener">open ↗</a>` : ""}</div>
+      <div class="mono">release ${esc(ch.release.id)}</div>
+      <div class="muted">${esc(short(ch.release.sha))}${ch.release.dirty ? " + uncommitted changes" : ""} · data format ${ch.release.format} · ${esc(new Date(ch.release.created).toLocaleString("en"))}</div>
+    </div>`;
+  const changes = promotion.ok
+    ? `<span>Approving changes ${promotion.templates.length ? promotion.templates.map((t) => `<span class="chip mono">${esc(t)}</span>`).join(" ") : "code and styles"} in production.</span>`
+    : `<span class="muted">${esc(promotion.reason)}</span>`;
+  $("channels").innerHTML = `<div class="channel-cards">${channels.map(card).join('<span class="arrow" aria-hidden="true">←</span>')}</div>
+    <div class="channel-actions">${changes}<span class="spacer"></span>
+      ${busy ? `<span class="muted">${pending.map((p) => `${p.kind} #${p.id} ${p.status}`).join(", ")}…</span>` : ""}
+      <button data-channel="beta" ${busy ? "disabled" : ""}>Publish working tree to beta</button>
+      <button class="primary" data-channel="promote" ${busy || !promotion.ok ? "disabled" : ""}>Approve beta → production</button></div>`;
+}
+$("channels").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-channel]");
+  if (!b) return;
+  try {
+    const { id } = await api(`channels/${b.dataset.channel}`, { method: "POST" });
+    toast(`${b.dataset.channel === "beta" ? "Publish to beta" : "Promotion"} queued as job #${id}`);
+  } catch (err) {
+    toast(err.message);
+  }
+  loadJobs();
+});
+
 function jobResult(j) {
   const s = j.summary;
   if (j.status === "failed") return `<span class="muted">${esc((j.error ?? "").split("\n")[0])}</span>`;
   if (!s) return "";
+  if (j.kind === "beta" || j.kind === "promote") return `${esc(s.channel)} → release ${esc(s.to)} · ${num.format(s.written)} page(s) written, ${num.format(s.unchanged)} identical`;
   if (j.kind === "full_build") return `${num.format(s.cars)} cars rebuilt`;
   if (j.kind === "merge" || j.kind === "compact") return `${num.format(s.foldedDelta)} delta car(s) + ${num.format(s.purgedTombstones)} tombstone(s) folded · ${kb(s.indexBytesGzip)} index`;
   const pages = s.written.length;
@@ -216,6 +251,11 @@ function jobResult(j) {
 function jobChanges(j) {
   if (j.kind === "full_build") return "everything";
   if (j.kind === "merge" || j.kind === "compact") return "index segments";
+  if (j.kind === "beta" || j.kind === "promote") {
+    const s = j.summary;
+    if (!s) return j.kind === "beta" ? "working tree" : "beta's release";
+    return s.assetsChanged ? "code / styles (every page)" : `${s.templates.length} template(s): ${esc(s.templates.join(", ") || "none")}`;
+  }
   const s = j.summary;
   const base = `${num.format(j.events)} event${j.events === 1 ? "" : "s"} · ${num.format(j.cars)} car${j.cars === 1 ? "" : "s"}`;
   if (!s) return base;
@@ -245,6 +285,11 @@ function jobDetail(j, items) {
       <dt>Cars in the new base</dt><dd>${num.format(s.cars)}</dd><dt>Delta cars folded</dt><dd>${s.foldedDelta}</dd>
       <dt>Tombstones purged</dt><dd>${s.purgedTombstones}</dd><dt>Files rewritten</dt><dd>${num.format(s.files)}</dd>
       <dt>Index published</dt><dd>${kb(s.indexBytesGzip)} gzip</dd></dl>`;
+  else if ((j.kind === "beta" || j.kind === "promote") && j.status === "finished") right = `<h4>${j.kind === "beta" ? "Published to beta" : "Approved for production"}</h4><dl class="kv">
+      <dt>Release</dt><dd class="mono">${esc(s.from)} → ${esc(s.to)} (${esc(short(s.sha))}${s.dirty ? " + uncommitted changes" : ""})</dd>
+      <dt>Changed</dt><dd>${s.assetsChanged ? "code / styles: every page" : (s.templates.map((t) => `<span class="chip">${esc(t)}</span>`).join(" ") || "nothing")}</dd>
+      <dt>Pages re-rendered</dt><dd>${num.format(s.rendered)} → ${num.format(s.written)} written, ${num.format(s.unchanged)} identical</dd>
+      <dt>Time</dt><dd>${dur(s.ms)}</dd></dl>`;
   else if (j.status === "finished") {
     right = `<h4>What happened</h4><dl class="kv">
       <dt>Touched → effective</dt><dd>${s.touchedPairs} (car, field) pairs → ${s.effectiveChanges} effective · ${s.vanishedPairs} vanished</dd>
@@ -268,6 +313,7 @@ let QUIET = 3000;
 let MAXWAIT = 20000;
 async function loadJobs() {
   jobsData = await api("jobs");
+  if (current === "jobs") loadChannels().catch(() => {});
   QUIET = jobsData.quietMs;
   MAXWAIT = jobsData.maxWaitMs;
   updateChrome(jobsData);
@@ -285,7 +331,7 @@ async function loadJobs() {
   $("jobs").innerHTML = jobsData.jobs.map((j) => {
     const main = `<tr class="job" data-job="${j.id}">
       <td class="mono">#${j.id}</td>
-      <td>${{ full_build: "full build", compact: "merge", merge: "merge" }[j.kind] ?? "update"}${j.note ? ` <span class="muted">(${esc(j.note)})</span>` : ""}</td>
+      <td>${{ full_build: "full build", compact: "merge", merge: "merge", beta: "publish beta", promote: "approve" }[j.kind] ?? "update"}${j.note ? ` <span class="muted">(${esc(j.note)})</span>` : ""}</td>
       <td><span class="badge ${j.status}">${j.status}</span></td>
       <td class="muted">${ago(j.created_at)}</td>
       <td>${jobChanges(j)}</td>
