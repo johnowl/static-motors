@@ -228,23 +228,40 @@ export class CatalogEngine {
     return { terms: found, fuzzy: found.size > 0 };
   }
 
-  /** AND across query words, OR across the terms each word expands to. */
+  /**
+   * AND across query words, OR across the terms each word expands to.
+   * A word that matches no term at all — not exactly, not as a prefix, not
+   * within the typo tolerance — is left out instead of emptying the result
+   * ("golf gti" when no listing mentions "gti" searches "golf"), and reported
+   * in `ignored` so the page can say so. If every word is unknown, nothing
+   * matches.
+   */
   searchClause(q) {
     const { tokens, lastIsPrefix } = queryTokens(q ?? "");
     if (!tokens.length || !this.search) return null;
     const words = [];
+    const ignored = [];
     let corrected = false;
-    const parts = tokens.map((t, k) => {
+    const parts = [];
+    tokens.forEach((t, k) => {
       const { terms, fuzzy } = this.expandToken(t, lastIsPrefix && k === tokens.length - 1);
       const ids = [...terms.keys()];
+      if (!ids.length) {
+        ignored.push(t);
+        return;
+      }
       if (fuzzy) {
         corrected = true;
         ids.sort((a, b) => this.search.counts[b] - this.search.counts[a]);
         words.push(this.search.terms[ids[0]]);
       } else words.push(t);
-      return RoaringBitmap.orMany(ids.map((i) => this.termBitmap(i)));
+      parts.push(RoaringBitmap.orMany(ids.map((i) => this.termBitmap(i))));
     });
-    return { bitmap: RoaringBitmap.andMany(parts), corrected: corrected ? words.join(" ") : null };
+    return {
+      bitmap: parts.length ? RoaringBitmap.andMany(parts) : new RoaringBitmap(),
+      corrected: corrected || (ignored.length && parts.length) ? words.join(" ") : null,
+      ignored,
+    };
   }
 
   /**
@@ -302,7 +319,7 @@ export class CatalogEngine {
 
     const sc = this.searchClause(input);
     const filtered = clauses.size ? this.live(RoaringBitmap.andMany([...clauses.values()])) : this.all;
-    const text = { query: input.trim(), corrected: sc.corrected, count: filtered.andCardinality(sc.bitmap) };
+    const text = { query: input.trim(), corrected: sc.corrected, ignored: sc.ignored, count: filtered.andCardinality(sc.bitmap) };
     return { text, values, ms: now() - t0 };
   }
 
@@ -397,6 +414,7 @@ export class CatalogEngine {
       if (sc) {
         out.set("search", sc.bitmap);
         out.corrected = sc.corrected;
+        out.ignored = sc.ignored;
       }
     }
     return out;
@@ -460,6 +478,7 @@ export class CatalogEngine {
       counts,
       flagCounts,
       corrected: clauses.corrected ?? null,
+      ignored: clauses.ignored ?? [],
       stats: { filterMs: t1 - t0, countMs: t2 - t1, sortMs: t3 - t2, totalMs: t3 - t0, clauses: clauses.size, countOps: ops },
     };
   }

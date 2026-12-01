@@ -5,7 +5,7 @@ import { createGenerator, mulberry32 } from "../scripts/generate.js";
 import { buildIndex } from "../src/indexer.js";
 import { CatalogEngine } from "../src/engine.js";
 import { RoaringBitmap } from "../src/roaring.js";
-import { indexTokens, keyTokens, normalize, queryTokens } from "../src/text.js";
+import { editDistance, indexTokens, keyTokens, maxEdits, normalize, queryTokens } from "../src/text.js";
 
 const schema = JSON.parse(readFileSync(new URL("../schema/cars.json", import.meta.url)));
 const N = 4000;
@@ -52,10 +52,27 @@ const docTerms = records.map((rec) => {
   return set;
 });
 
+// Each query word stands for the terms it matches: itself, the words it starts
+// (the last word, while typing), or else the closest words within the typo
+// tolerance. A word that matches no term is left out (all left out: no match).
+const vocabulary = [...new Set(docTerms.flatMap((set) => [...set]))];
+function expand(t, prefix) {
+  const found = vocabulary.filter((d) => d === t || (prefix && d.startsWith(t)));
+  if (found.length) return new Set(found);
+  const max = maxEdits(t.length);
+  if (max === 0) return new Set();
+  const dist = vocabulary.map((d) => {
+    let e = editDistance(t, d, max);
+    if (prefix && e > 0 && d.length > t.length) e = Math.min(e, editDistance(t, d.slice(0, t.length), max));
+    return e;
+  });
+  const best = Math.min(...dist);
+  return new Set(best <= max ? vocabulary.filter((_, j) => dist[j] === best) : []);
+}
 function naiveText(i, q) {
   const { tokens, lastIsPrefix } = queryTokens(q);
-  return tokens.every((t, k) =>
-    lastIsPrefix && k === tokens.length - 1 ? [...docTerms[i]].some((d) => d.startsWith(t)) : docTerms[i].has(t));
+  const words = tokens.map((t, k) => expand(t, lastIsPrefix && k === tokens.length - 1)).filter((set) => set.size);
+  return words.length > 0 && words.every((set) => [...docTerms[i]].some((d) => set.has(d)));
 }
 
 function naiveMatches(rec, state, skipGroup) {
@@ -222,4 +239,22 @@ test("missing() reports lazy resources until attached", () => {
   assert.deepEqual(need.map((r) => r.kind + ":" + r.field).sort(), ["range:price_eur", "sort:mileage_km"]);
   for (const r of need) fresh.attach(r, buf(r.file));
   assert.equal(fresh.missing({ ranges: { price_eur: [1000, null] }, sort: "mileage_asc" }).length, 0);
+});
+
+test("a search word that matches no listing is left out, and reported", () => {
+  const golf = engine.query({ q: "golf", sort: "newest" });
+  const both = engine.query({ q: "golf zzqxj", sort: "newest" });
+  assert.ok(golf.total > 0);
+  assert.equal(both.total, golf.total, "the unknown word does not empty the result");
+  assert.deepEqual(both.ids, golf.ids);
+  assert.deepEqual(both.ignored, ["zzqxj"]);
+  assert.equal(both.corrected, "golf");
+  const none = engine.query({ q: "zzqxj", sort: "newest" });
+  assert.equal(none.total, 0, "only unknown words: nothing matches");
+  assert.deepEqual(none.ignored, ["zzqxj"]);
+  assert.equal(none.corrected, null);
+  assert.deepEqual(engine.query({ q: "golf", sort: "newest" }).ignored, []);
+  const s = engine.suggest({ terms: {} }, "golf zzqxj");
+  assert.deepEqual(s.text.ignored, ["zzqxj"]);
+  assert.equal(s.text.count, golf.total);
 });

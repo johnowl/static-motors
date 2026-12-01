@@ -596,3 +596,6 @@ figure.photo img { opacity: 1; }
 /* A link to results: the pre-rendered newest listings are not what it shows.
    display:none keeps their lazy photos from downloading (see index.liquid). */
 .deep-link .grid[data-prerendered] > * { display: none; }
+
+/* "No listing mentions “gti”, so it was left out…" */
+.search-note { flex-basis: 100%; order: 3; margin: 2px 0 0; font-size: 14px; color: var(--ink-2); }

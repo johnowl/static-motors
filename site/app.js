@@ -661,9 +661,10 @@ async function refreshSuggestions() {
   const html = [];
   if (text) {
     suggestItems.push({ kind: "text", q: text.corrected ?? text.query });
+    const unknown = text.ignored?.length ? `No listing mentions ${quoteList(text.ignored)}` : "";
     const label = text.corrected
-      ? `Search “${esc(text.corrected)}”<small>Did you mean this? You typed “${esc(text.query)}”</small>`
-      : `Search “${esc(text.query)}”`;
+      ? `Search “${esc(text.corrected)}”<small>${unknown || `Did you mean this? You typed “${esc(text.query)}”`}</small>`
+      : `Search “${esc(text.query)}”${unknown ? `<small>${unknown}</small>` : ""}`;
     html.push(`<li role="option" id="sg-0" class="s-text" data-i="0"><span class="s-icon">⌕</span>
       <span class="s-label">${label}</span><span class="s-count">${num.format(text.count)}</span></li>`);
   }
@@ -780,9 +781,24 @@ function setupSearch() {
 
 // --------------------------------------------------------------- update
 
+const quoteList = (words) => words.map((w) => `“${esc(w)}”`).join(", ");
+
+/** Says which search words matched no listing and were left out (or emptied the search). */
+function renderSearchNote(result) {
+  const note = $("search-note");
+  if (!note) return;
+  const ignored = state.q ? result.ignored ?? [] : [];
+  note.hidden = ignored.length === 0;
+  if (!ignored.length) return;
+  note.innerHTML = result.corrected
+    ? `No listing mentions ${quoteList(ignored)}, so ${ignored.length === 1 ? "it was" : "they were"} left out: showing results for “${esc(result.corrected)}”.`
+    : `No listing mentions ${quoteList(ignored)}.`;
+}
+
 function renderResultDetails(result, listing) {
   lastResult = result;
   renderChips();
+  renderSearchNote(result);
   syncSidebar(result);
   renderTitle(result.total, listing);
   renderPager(result.total);
