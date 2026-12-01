@@ -215,12 +215,35 @@ function prefetchNextPage(total) {
   idle(() => prefetch(next, { priority: "low" }));
 }
 
-function downloadedBytes() {
-  let total = 0;
-  for (const e of performance.getEntriesByType("resource")) {
-    if (e.name.includes("/data/")) total += e.transferSize || e.encodedBodySize || 0;
-  }
-  return total;
+// Bytes this page fetched, by kind: data (manifest, index parts, cards) and
+// photos over the network, and what the browser cache served instead.
+// A PerformanceObserver sees every resource as it completes; the performance
+// timeline itself keeps only 250 entries, and photos alone would fill it.
+const traffic = { data: 0, photos: 0, cached: 0 };
+let perfShown = null; // the result the perf line describes, to refresh it as photos arrive
+let perfFrame = 0;
+function account(entry) {
+  const kind = entry.name.startsWith(DATA) ? "data" : entry.initiatorType === "img" ? "photos" : null;
+  if (!kind) return;
+  if (entry.transferSize > 0) traffic[kind] += entry.transferSize; // network (headers included; a 304 costs only headers)
+  else traffic.cached += entry.encodedBodySize; // 0 bytes over the network: the browser cache
+  if (perfShown && !perfFrame) perfFrame = requestAnimationFrame(() => {
+    perfFrame = 0;
+    renderPerf(perfShown);
+  });
+}
+try {
+  new PerformanceObserver((list) => list.getEntries().forEach(account)).observe({ type: "resource", buffered: true });
+} catch {
+  // no PerformanceObserver: the perf line simply leaves the traffic out
+}
+const size = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(2)} MB`);
+function trafficLine() {
+  if (!traffic.data && !traffic.photos && !traffic.cached) return "";
+  const parts = [`downloaded <b>${size(traffic.data)}</b> of data`];
+  if (traffic.photos) parts.push(`<b>${size(traffic.photos)}</b> of photos`);
+  if (traffic.cached) parts.push(`<b>${size(traffic.cached)}</b> from the browser cache`);
+  return ` · ${parts.join(" · ")}`;
 }
 
 // ----------------------------------------------------------------- state
@@ -599,9 +622,9 @@ function renderPager(total) {
 }
 
 function renderPerf(result) {
+  perfShown = result;
   const el = $("perf");
-  const bytes = downloadedBytes();
-  const dl = bytes ? ` · downloaded <b>${(bytes / 1024 / 1024).toFixed(2)} MB</b> so far` : "";
+  const dl = trafficLine();
   if (!result.stats) {
     el.innerHTML = `The bitmap index is loading in the background${dl}`;
     return;
@@ -811,6 +834,7 @@ async function update(options) {
     await render(options);
   } catch (err) {
     console.error(err);
+    perfShown = null; // another message owns the line now
     $("perf").innerHTML = `Could not load part of the catalog (${esc(err.message ?? String(err))}). <button type="button" class="retry" id="retry">Try again</button>`;
     $("retry").addEventListener("click", () => update({ push: false }), { once: true });
   }
@@ -834,10 +858,12 @@ async function render({ push = true } = {}) {
     result = { total: liveCount(), ids, counts: null, flagCounts: null, stats: null };
   } else {
     if (!engine) {
+      perfShown = null; // another message owns the line now
       $("perf").textContent = "Loading the bitmap index…";
       await loadCore();
     }
     if (engine.missing(state).length) {
+      perfShown = null; // another message owns the line now
       $("perf").textContent = "Loading index for this filter…";
       await ensureResources();
     }
@@ -969,5 +995,6 @@ boot().catch((err) => {
   if (!displayedListing) {
     $("result-title").textContent = "Could not load the catalog";
   }
+  perfShown = null; // another message owns the line now
   $("perf").textContent = String(err);
 });
