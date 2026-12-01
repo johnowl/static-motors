@@ -10,8 +10,34 @@
   {% block head %}{% endblock %}
   <link rel="icon" href="{{ root }}favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="{{ root }}{{ assets.css }}">
+  {%- if analytics %}
+  <script async id="sa-sdk" src="{{ analytics.url }}/v1/sdk.js" data-site="{{ analytics.site }}" data-key="{{ analytics.key }}" data-consent="{{ analytics.consent }}"></script>
+  {%- endif %}
 </head>
-<body class="{% block body_class %}{% endblock %}">
+<body class="{% block body_class %}{% endblock %}"{% if sa_view %} data-sa-view="{{ sa_view | json | escape }}"{% endif %}>
 {% block content %}{% endblock %}
+{%- if analytics %}
+<div class="consent" id="consent" role="region" aria-label="Privacy choices" hidden>
+  <p>We use first-party analytics to improve search and to pick cars <strong>for you</strong>. If you allow it, we keep your visits and your IP address for 90 days. Nothing is shared with third parties.</p>
+  <div class="consent-actions">
+    <button type="button" class="secondary-button" data-consent="no">No thanks</button>
+    <button type="button" class="primary-button" data-consent="yes">Allow</button>
+  </div>
+</div>
+<script>
+  // privacy choices: shown once, until the visitor decides (site-analytics SDK: sa.consent)
+  (() => {
+    const box = document.getElementById("consent");
+    const ask = () => { if (window.sa && window.sa.decision === null) box.hidden = false; };
+    window.sa ? ask() : document.getElementById("sa-sdk").addEventListener("load", ask);
+    box.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-consent]");
+      if (!b || !window.sa) return;
+      window.sa.consent(b.dataset.consent === "yes");
+      box.hidden = true;
+    });
+  })();
+</script>
+{%- endif %}
 </body>
 </html>

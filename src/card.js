@@ -30,7 +30,9 @@ export function cardHtml(car, id, { image, label, root = "", dataRoot = root, ea
   const href = car.id ? `${root}car/${car.id}.html` : "#";
   // Without per-car pages (e.g. a size-limited host) the card is not a link.
   const [open, close] = link ? [`<a class="card-link" href="${esc(href)}">`, "</a>"] : ['<div class="card-link">', "</div>"];
-  return `<li class="card${link ? "" : " static"}" data-doc="${id}">${open}
+  // what the analytics SDK records when the card is clicked (site-analytics: data-sa-item)
+  const item = { id: String(car.id), label: car.title, attrs: { make: car.make, model: car.make && car.model ? `${car.make}|${car.model}` : undefined, body_type: car.body_type, fuel: car.fuel }, price: car.price_eur };
+  return `<li class="card${link ? "" : " static"}" data-doc="${id}" data-sa-item="${esc(JSON.stringify(item))}">${open}
     <div class="stage photo"${placeholderStyle(car, thumbHashToDataURL)}>${tag}${carVisual(car, { image, label, dataRoot, eager })}</div>
     <div class="card-body">
       <h3>${esc(car.title)}</h3>

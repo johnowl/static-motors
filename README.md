@@ -170,6 +170,23 @@ In the control panel (Jobs tab):
 A release that reads another data format (`src/format.js`) than the data
 being published is refused.
 
+## Analytics and "For you"
+
+With `ANALYTICS_URL`, `ANALYTICS_SITE` and `ANALYTICS_KEY` set at build time
+(`npm run build:analytics`), every page loads the SDK of
+[site-analytics](https://github.com/johnowl/site-analytics) (a separate,
+private service: Rust + ClickHouse) and shows a privacy banner; without them
+(the public build) there is no tracking at all.
+
+- Cards carry `data-sa-item` and car pages `data-sa-view`, so the SDK records
+  clicks (with their position) and item views by itself; the app reports
+  result lists, searches (with the words that matched nothing) and filters.
+- **For you** is an island on the home page: the service returns a few
+  weighted interests (this visitor's, or what visitors looked at today) and the
+  cars are chosen and ranked in the browser with the bitmaps it already has —
+  cars already opened are left out, and the section simply stays hidden if the
+  service is unreachable.
+
 ## Proofs
 
 `proofs/` checks the design formally (Lean 4 and TLA+):

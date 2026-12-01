@@ -106,7 +106,13 @@
         <p class="perf" id="perf" aria-live="off"></p>
       </div>
 
-      <ol class="grid" id="grid" aria-label="Results" data-total="{{ site.count }}" data-prerendered>{{ entries | cards_html: root, data_root }}</ol>
+      {%- if analytics %}
+      <section class="for-you" id="for-you" aria-labelledby="for-you-title" hidden>
+        <div class="for-you-head"><h2 id="for-you-title">For you</h2><p class="for-you-why" id="for-you-why"></p></div>
+        <ol class="grid for-you-grid" id="for-you-grid" data-sa-list="for_you"></ol>
+      </section>
+      {%- endif %}
+      <ol class="grid" id="grid" aria-label="Results" data-total="{{ site.count }}" data-sa-list="results" data-prerendered>{{ entries | cards_html: root, data_root }}</ol>
       <p class="empty" id="empty" hidden>No cars match these filters. Try removing one.</p>
       <nav class="pager" id="pager" aria-label="Pagination"></nav>
     </main>

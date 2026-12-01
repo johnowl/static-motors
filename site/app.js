@@ -512,6 +512,7 @@ function onFilterChange(e) {
   const t = e.target;
   if (t.dataset.field || t.dataset.flag) {
     applyToggle(state, t, t.checked);
+    if (t.checked) analytics({ type: "filter", facet: t.dataset.field ?? `flag:${t.dataset.flag}`, value: t.dataset.key ?? "yes" });
   } else if (t.dataset.range) {
     const field = t.dataset.range;
     const r = [...(state.ranges[field] ?? [null, null])];
@@ -519,6 +520,7 @@ function onFilterChange(e) {
     if (r[0] !== null && r[1] !== null && r[0] > r[1]) r[Number(t.dataset.end) === 0 ? 1 : 0] = null;
     if (r[0] === null && r[1] === null) delete state.ranges[field];
     else state.ranges[field] = r;
+    analytics({ type: "filter", facet: `range:${field}`, value: `${r[0] ?? ""}-${r[1] ?? ""}` });
   } else return;
   state.page = 0;
   update();
@@ -598,6 +600,7 @@ async function renderGrid(ids, token) {
   clearTimeout(slow);
   if (token !== renderToken) return;
   $("grid").innerHTML = cars.map((c, i) => cardHtml(c, ids[i], { image: manifest.image, label, root: siteRoot.href, dataRoot: dataRoot.href, thumbHashToDataURL, link: manifest.pages !== false })).join("");
+  analytics({ type: "list_view", list: "results", ids: cars.map((c) => String(c.id)) });
 }
 
 function renderPager(total) {
@@ -806,8 +809,87 @@ function setupSearch() {
 
 const quoteList = (words) => words.map((w) => `“${esc(w)}”`).join(", ");
 
+// ------------------------------------------------------------- analytics
+// The site-analytics SDK (when the page includes it) records what this app
+// reports through "sa:track" events; without the SDK they go nowhere.
+const sdkTag = document.getElementById("sa-sdk");
+const analytics = (detail) => document.dispatchEvent(new CustomEvent("sa:track", { detail }));
+let lastSearch = "";
+
+// ---------------------------------------------------------------- for you
+// An island over the static page. The analytics server returns a few weighted
+// interests — this visitor's, or what everyone looked at today — and the cars
+// are chosen and ranked here, with the bitmaps already in the browser.
+let forYouAt = 0;
+const forYouLabel = ({ facet, value }) => {
+  const raw = facet === "model" ? value.split("|")[1] : value;
+  const name = labels.get(facet)?.get(raw) ?? raw;
+  return facet === "model" ? `${value.split("|")[0]} ${name}` : name;
+};
+
+/** The SDK loads asynchronously: wait for it (or give up) before asking for a profile. */
+const sdkReady = () => window.sa ? Promise.resolve() : new Promise((resolve) => {
+  sdkTag.addEventListener("load", resolve, { once: true });
+  sdkTag.addEventListener("error", resolve, { once: true });
+  setTimeout(resolve, 3000);
+});
+
+async function renderForYou({ force = false } = {}) {
+  const box = $("for-you");
+  if (!box || !sdkTag) return;
+  await sdkReady();
+  if (activeFilterCount() > 0 || state.q || state.page > 0) {
+    box.hidden = true;
+    return;
+  }
+  if (!force && Date.now() - forYouAt < 30000) return;
+  forYouAt = Date.now();
+  try {
+    const url = new URL("profile", sdkTag.src); // …/v1/profile, next to the SDK
+    url.search = new URLSearchParams({ site: sdkTag.dataset.site, key: sdkTag.dataset.key, visitor: window.sa?.visitor ?? "" });
+    const res = await fetch(url, { mode: "cors" });
+    if (!res.ok) throw new Error(`profile: HTTP ${res.status}`);
+    const profile = await res.json();
+    if (!profile.interests?.length) throw new Error("no interests yet");
+    await loadCore();
+    const top = profile.interests[0].score || 1;
+    const scores = new Float64Array(engine.count);
+    for (const interest of profile.interests) {
+      const value = engine.facetByField.get(interest.facet)?.byKey.get(interest.value);
+      if (value) engine.live(value.bitmap).forEach((pos) => (scores[pos] += interest.score / top));
+    }
+    const candidates = [];
+    for (let pos = 0; pos < scores.length; pos++) if (scores[pos] > 0) candidates.push(pos);
+    candidates.sort((a, b) => scores[b] - scores[a] || a - b); // ties: newest first
+    const shortlist = candidates.slice(0, 40);
+    const cars = await loadCards(shortlist);
+    const seen = new Set(window.sa?.seen ?? []); // what this browser opened (kept by the SDK, not the server)
+    const [lo, hi] = profile.price ?? [];
+    const inBudget = (price) => lo !== undefined && price >= lo * 0.8 && price <= hi * 1.2;
+    const picks = cars
+      .map((car, i) => ({ car, pos: shortlist[i], score: scores[shortlist[i]] + (inBudget(car.price_eur) ? 0.5 : 0) }))
+      .filter((x) => !seen.has(String(x.car.id)))
+      .sort((a, b) => b.score - a.score || a.pos - b.pos)
+      .slice(0, 4);
+    if (!picks.length) throw new Error("nothing new to show");
+    $("for-you-grid").innerHTML = picks.map(({ car, pos }) => cardHtml(car, pos, { image: manifest.image, label, root: siteRoot.href, dataRoot: dataRoot.href, thumbHashToDataURL, link: manifest.pages !== false })).join("");
+    $("for-you-why").textContent = profile.kind === "personal"
+      ? `Because you looked at ${[...new Set(profile.interests.slice(0, 3).map(forYouLabel))].join(", ")}`
+      : "Popular with visitors today";
+    box.hidden = false;
+    analytics({ type: "list_view", list: "for_you", ids: picks.map((x) => String(x.car.id)) });
+  } catch {
+    box.hidden = true; // no server, no consent decision yet, or nothing to say: the page works without it
+  }
+}
+document.addEventListener("sa:consent", () => renderForYou({ force: true }));
+
 /** Says which search words matched no listing and were left out (or emptied the search). */
 function renderSearchNote(result) {
+  if (state.q && state.q !== lastSearch) {
+    lastSearch = state.q;
+    analytics({ type: "search", query: state.q, results: result.total, ignored: result.ignored ?? [] });
+  }
   const note = $("search-note");
   if (!note) return;
   const ignored = state.q ? result.ignored ?? [] : [];
@@ -887,6 +969,7 @@ async function render({ push = true } = {}) {
     renderPerf(result);
   }
   if (engine && token === renderToken) prefetchNextPage(result.total);
+  if (token === renderToken) renderForYou();
 }
 
 // --------------------------------------------------------------- dialogs

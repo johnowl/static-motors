@@ -17,6 +17,7 @@
     "admin": "node admin/server.js",
     "bench:updates": "node bench/updates.js",
     "bench:control": "node bench/control.js",
+    "build:analytics": "ANALYTICS_URL=${ANALYTICS_URL:-http://127.0.0.1:4320} ANALYTICS_SITE=static-motors ANALYTICS_KEY=pk_static_motors_dev node scripts/build.js",
     "proofs": "cd proofs/lean && lake build && cd ../.. && node proofs/diff.js",
     "proofs:tla": "node proofs/tla/check.js",
     "talk": "node talk/charts.js && npx -y @marp-team/marp-cli@4.5.1 talk/dsp-sites-estaticos.md --html --allow-local-files -o talk/dsp-sites-estaticos.html < /dev/null",

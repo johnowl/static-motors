@@ -6,7 +6,7 @@
   "image": { "path": "img/{id}.webp", "width": 640, "height": 360, "dir": "data/img" },
   "cards": {
     "chunkSize": 16,
-    "fields": ["id", "thumb", "title", "price_eur", "price_rating", "first_registration", "mileage_km", "fuel", "transmission",
+    "fields": ["id", "thumb", "title", "make", "model", "price_eur", "price_rating", "first_registration", "mileage_km", "fuel", "transmission",
       "power_kw", "power_hp", "seller_name", "city", "country", "condition", "body_type", "color"]
   },
   "layout": [

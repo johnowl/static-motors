@@ -599,3 +599,19 @@ figure.photo img { opacity: 1; }
 
 /* "No listing mentions “gti”, so it was left out…" */
 .search-note { flex-basis: 100%; order: 3; margin: 2px 0 0; font-size: 14px; color: var(--ink-2); }
+
+/* "For you": an island over the static listing (site-analytics profile + local bitmaps) */
+.for-you { margin: 4px 0 22px; }
+.for-you-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.for-you-head h2 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+.for-you-why { margin: 0; color: var(--ink-2); font-size: 14px; }
+.for-you-grid { grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); }
+@media (min-width: 1100px) { .for-you-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* privacy choices */
+.consent { position: fixed; z-index: 30; left: 16px; right: 16px; bottom: 16px; max-width: 560px; margin: 0 auto;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.18); padding: 14px 16px; display: grid; gap: 10px; font-size: 14px; }
+.consent[hidden] { display: none; }
+.consent p { margin: 0; color: var(--ink-2); }
+.consent-actions { display: flex; gap: 8px; justify-content: flex-end; }

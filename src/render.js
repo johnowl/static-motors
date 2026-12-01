@@ -96,7 +96,13 @@ export function createRenderer({ root = "templates", manifest, site, siteUrl, im
   // shared data and photos; URLs likewise (site_url / data_url)
   const prefix = channel.prefix ?? "";
   const up = upFrom(prefix);
+  // first-party analytics (site-analytics): on when the environment names a server
+  const analytics = process.env.ANALYTICS_URL
+    ? { url: process.env.ANALYTICS_URL.replace(/\/$/, ""), site: process.env.ANALYTICS_SITE ?? "", key: process.env.ANALYTICS_KEY ?? "",
+        consent: process.env.ANALYTICS_CONSENT === "implied" ? "implied" : "required" }
+    : null;
   const common = {
+    analytics,
     site: track("site", site), site_url: `${siteUrl}/${prefix}`.replace(/\/$/, ""), data_url: siteUrl, image,
     assets: assets ?? manifest.assets ?? { app: "app.js", css: "styles.css" },
     channel: { name: channel.name, noindex: Boolean(channel.noindex) },
@@ -110,6 +116,11 @@ export function createRenderer({ root = "templates", manifest, site, siteUrl, im
       preload: [manifest.core.file, manifest.delta?.file, manifest.deleted?.file].filter(Boolean),
       item_name: records.length === 1 ? (manifest.itemName?.one ?? "item") : (manifest.itemName?.other ?? "items"),
     }),
-    renderCar: (car) => render("car", { ...common, car: track(`car:${car.id}`, car), root: "../", data_root: `../${up}`, home: "../" }),
+    renderCar: (car) => {
+      const tracked = track(`car:${car.id}`, car);
+      const view = analytics && { id: String(car.id), label: tracked.title, price: tracked.price_eur,
+        attrs: { make: tracked.make, model: `${tracked.make}|${tracked.model}`, body_type: tracked.body_type, fuel: tracked.fuel } };
+      return render("car", { ...common, car: tracked, sa_view: view, root: "../", data_root: `../${up}`, home: "../" });
+    },
   };
 }
