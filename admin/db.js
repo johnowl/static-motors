@@ -30,7 +30,9 @@ export function openDb(file, seedJsonl) {
       started_at INTEGER, finished_at INTEGER,
       events INTEGER NOT NULL DEFAULT 0,
       force INTEGER NOT NULL DEFAULT 0,
-      summary TEXT, error TEXT
+      summary TEXT, error TEXT,
+      note TEXT,                     -- why it was queued (e.g. "auto: calm")
+      max_wait_ms INTEGER            -- deadline fixed when the job opened (may shrink, never grow)
     );
     CREATE TABLE IF NOT EXISTS job_items (
       job_id INTEGER NOT NULL,
@@ -45,6 +47,10 @@ export function openDb(file, seedJsonl) {
     -- cars that live in the delta segment (added or changed since the base index)
     CREATE TABLE IF NOT EXISTS delta (id INTEGER PRIMARY KEY);
   `);
+
+  for (const [col, type] of [["note", "TEXT"], ["max_wait_ms", "INTEGER"]]) {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('jobs') WHERE name = ?").get(col)) db.exec(`ALTER TABLE jobs ADD COLUMN ${col} ${type}`);
+  }
 
   // A crash mid-job leaves it "running": put it back in the queue.
   db.prepare("UPDATE jobs SET status = 'waiting', started_at = NULL WHERE status = 'running'").run();

@@ -26,6 +26,7 @@ const db = openDb(join(STATE, "admin.db"), "data/cars.jsonl");
 const publisher = new Publisher({
   db, schema, out: OUT, stateDir: STATE, siteUrl: `http://localhost:${SITE_PORT}`,
   quietMs: Number(process.env.QUIET_MS ?? 3000), maxWaitMs: Number(process.env.MAX_WAIT_MS ?? 20000),
+  control: process.env.ADAPTIVE === "0" ? { ratio: 1 } : {}, autoMerge: process.env.AUTO_MERGE !== "0",
 }).start();
 const form = () => formSpec(publisher.manifest);
 
@@ -140,6 +141,7 @@ route("GET", /^\/api\/jobs$/, () => {
   const counts = Object.fromEntries(db.prepare("SELECT status, COUNT(*) AS n FROM jobs GROUP BY status").all().map((r) => [r.status, r.n]));
   return {
     jobs, counts, now, staleSince: getMeta(db, "index_stale_since"), quietMs: publisher.quietMs, maxWaitMs: publisher.maxWaitMs,
+    control: publisher.control.state(),
     segments: { deltaCars: publisher.manifest.delta?.count ?? 0, tombstones: publisher.manifest.deleted?.count ?? 0, base: publisher.manifest.count },
   };
 });

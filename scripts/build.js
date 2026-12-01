@@ -9,6 +9,7 @@
 //   --image-width 320     photos were rendered at this width (sets <img> size)
 //   --copy-images         copy photos into the output instead of symlinking them
 
+import { bundle } from "./bundle.js";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -42,10 +43,8 @@ const { files, manifest } = buildIndex(records, schema);
 const t2 = performance.now();
 
 rmSync(out, { recursive: true, force: true });
-cpSync("site", out, { recursive: true });
-mkdirSync(join(out, "lib"), { recursive: true });
-for (const f of ["roaring.js", "engine.js", "text.js", "car-art.js", "card.js"]) cpSync(join("src", f), join(out, "lib", f));
-cpSync("node_modules/thumbhash/thumbhash.js", join(out, "lib", "thumbhash.js")); // MIT, Evan Wallace
+cpSync("site", out, { recursive: true, filter: (src) => !src.endsWith(".js") });
+bundle(out); // site/app.js + src/*.js + thumbhash → one dist/app.js
 // Photos are large and many: link them instead of copying (unless the host needs real files).
 if (imageDir && existsSync(imageDir)) {
   const target = join(out, dirname(schema.image.path));

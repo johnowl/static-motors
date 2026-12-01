@@ -8,6 +8,7 @@
 //   2. publishing — one update job for batches of 1 … 10,000 changed cars
 //   3. a realistic burst: many events repeating on the same cars (coalescing)
 //   4. expensive kinds: new cars, new paint (photo rendering), deletes, then a merge
+//   5. why merge at all: a small job's cost and the delta's download size as the delta grows
 
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -200,6 +201,24 @@ console.log("\n4. Expensive kinds");
   const t0 = performance.now();
   const c = publisher.merge();
   console.log(`   merge (${n(c.foldedDelta)} delta cars + ${n(c.purgedTombstones)} tombstones → new base): ${((performance.now() - t0) / 1000).toFixed(2)} s, ${kb(c.indexBytesGzip)} index republished`);
+}
+
+console.log("\n5. Why merge — a 100-car job and the delta every visitor downloads, as the delta grows");
+console.log("   delta cars   100-car job   delta download (gzip)");
+{
+  allIds.length = 0; // the deletes above removed some ids
+  for (const r of db.prepare("SELECT id FROM cars").all()) allIds.push(r.id);
+  const inDelta = () => db.prepare("SELECT COUNT(*) AS n FROM delta").get().n;
+  for (const target of [0, 1000, 2000, 5000, 10000, 20000]) {
+    const grow = target - inDelta();
+    if (grow > 0) {
+      for (const id of sample(grow)) event(id, "price_eur", 1000 + Math.floor(rand() * 90000));
+      runJob();
+    }
+    for (const id of sample(100)) event(id, "price_eur", 1000 + Math.floor(rand() * 90000));
+    const { ms, s } = runJob();
+    console.log(`   ${n(s.delta.cars).padStart(10)} ${(ms / 1000).toFixed(2).padStart(11)} s ${kb(publisher.deltaBytesGzip()).padStart(22)}`);
+  }
 }
 
 db.close();

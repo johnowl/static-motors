@@ -15,10 +15,17 @@
     "bench:net": "node scripts/build.js --out dist-k1 --cards-chunk 1 > /dev/null && node bench/network.js",
     "photos": "node scripts/photos.js --in data/cars.jsonl --out data/img",
     "admin": "node admin/server.js",
-    "bench:updates": "node bench/updates.js"
+    "bench:updates": "node bench/updates.js",
+    "bench:control": "node bench/control.js",
+    "proofs": "cd proofs/lean && lake build && cd ../.. && node proofs/diff.js",
+    "proofs:tla": "node proofs/tla/check.js",
+    "talk": "node talk/charts.js && npx -y @marp-team/marp-cli@4.5.1 talk/dsp-sites-estaticos.md --html --allow-local-files -o talk/dsp-sites-estaticos.html < /dev/null",
+    "talk:pdf": "node talk/charts.js && npx -y @marp-team/marp-cli@4.5.1 talk/dsp-sites-estaticos.md --html --allow-local-files --pdf -o talk/dsp-sites-estaticos.pdf < /dev/null",
+    "talk:dev": "npx -y @marp-team/marp-cli@4.5.1 -s talk"
   },
   "devDependencies": {
     "better-sqlite3": "^11.10.0",
+    "esbuild": "0.24.2",
     "liquidjs": "^10.30.1",
     "sharp": "^0.33.5",
     "thumbhash": "^0.1.1"

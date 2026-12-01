@@ -1,9 +1,13 @@
 // Publishes changes from SQLite to the static site.
 //
-// Scheduling (debounce with a ceiling, as in an audio compressor's attack/release):
+// Scheduling (debounce with a ceiling, sized by a compressor — see src/control.js):
 //   an update job collects changes while "waiting"; it runs when no change
 //   arrived for QUIET ms, or when it has been open for MAX_WAIT ms, or when
-//   forced from the panel. Merges and full builds run when they reach the head.
+//   forced from the panel. Both windows grow with the event rate's envelope,
+//   so bursts are published in bigger, better-coalesced batches. Merges and
+//   full builds run when they reach the head. A merge is queued automatically
+//   when the delta is big and a Schmitt trigger says traffic is calm (or when
+//   the delta hits its ceiling).
 //
 // The search index is a log-structured pair (like Lucene's segments):
 //   base index   immutable files from the last full build or merge
@@ -25,9 +29,16 @@
 //
 // A merge job folds delta and tombstones back into a fresh base index (index
 // files only — pages are untouched) when the delta grows.
+//
+// Publishing is a snapshot protocol (model-checked in proofs/tla/Publish.tla):
+// every file manifest.json points to is immutable — the delta and the
+// tombstones are named by their hash, a merge writes a new generation under
+// data/g/<n>/ — and manifest.json is replaced atomically, last. The last KEEP
+// versions stay on disk for visitors who are still loading an older manifest;
+// a visitor who finds a file gone starts over from the manifest (site/app.js).
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { createRenderer } from "../src/render.js";
@@ -36,16 +47,41 @@ import { RoaringBitmap } from "../src/roaring.js";
 import { buildIndex } from "../src/indexer.js";
 import { baseSortState, buildDelta } from "../src/segments.js";
 import { loadThumbs, siteData } from "../scripts/data.js";
+import { Scheduler } from "../src/control.js";
 import { row, setMeta } from "./db.js";
+
+const KEEP = 2; // versions and generations kept on disk (Keep in proofs/tla/Publish.tla)
+
+/** Replaces a file atomically: a reader gets the old bytes or the new ones, never a mix. */
+function writeAtomic(file, content) {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, content);
+  renameSync(tmp, file);
+}
+
+/** Points every base-index path of a manifest into a generation directory. */
+function prefixManifest(m, prefix) {
+  m.core.file = prefix + m.core.file;
+  for (const r of m.ranges) r.file = prefix + r.file;
+  for (const s of m.sorts) if (s.file) s.file = prefix + s.file;
+  if (m.search) m.search.file = prefix + m.search.file;
+  if (m.cards) m.cards.path = prefix + m.cards.path;
+  if (m.docs) m.docs.path = prefix + m.docs.path;
+}
 
 const PHOTO_FIELDS = new Set(["color", "body_type"]); // the synthetic photo is drawn from these
 const newestFirst = (a, b) => (a.listed_at !== b.listed_at ? (a.listed_at < b.listed_at ? 1 : -1) : b.id - a.id);
 
 export class Publisher {
-  constructor({ db, schema, out = "dist", stateDir = "state", siteUrl = "http://localhost:4173", quietMs = 3000, maxWaitMs = 20000 }) {
-    Object.assign(this, { db, schema, out, stateDir, siteUrl, quietMs, maxWaitMs });
+  constructor({ db, schema, out = "dist", stateDir = "state", siteUrl = "http://localhost:4173", quietMs = 3000, maxWaitMs = 20000, control = {}, autoMerge = true }) {
+    Object.assign(this, { db, schema, out, stateDir, siteUrl, autoMerge });
+    this.control = new Scheduler({ quietMs, maxWaitMs, ...control });
     this.busy = false;
     this.reload();
+    // what the last KEEP published manifests pointed to (in memory: after a restart
+    // only the current one is known, and visitors fall back to starting over)
+    this.history = { delta: [this.manifest.delta?.version ?? null], tomb: [this.manifest.deleted?.file ?? null], gen: [this.manifest.generation ?? 0] };
   }
 
   /** (Re)loads what the last full build or merge produced. */
@@ -92,18 +128,44 @@ export class Publisher {
     return this;
   }
 
+  get quietMs() {
+    return this.control.quietMs;
+  }
+
+  get maxWaitMs() {
+    return this.control.maxWaitMs;
+  }
+
+  /** Feeds the event counter to the scheduler; queues a merge when it says so. */
+  observe(now = Date.now()) {
+    const { total } = this.db.prepare("SELECT COALESCE(SUM(events), 0) AS total FROM jobs WHERE kind = 'update'").get();
+    this.control.observe(total, now);
+    // A job's deadline is fixed by the windows in effect when it opened: a burst
+    // that starts later may not delay changes that were already waiting.
+    this.db.prepare("UPDATE jobs SET max_wait_ms = ? WHERE kind = 'update' AND status = 'waiting' AND max_wait_ms IS NULL").run(this.control.maxWaitMs);
+    if (!this.autoMerge) return null;
+    const reason = this.control.mergeReason(this.manifest.delta?.count ?? 0);
+    if (!reason) return null;
+    const pending = this.db.prepare("SELECT 1 FROM jobs WHERE kind IN ('merge', 'compact', 'full_build') AND status IN ('waiting', 'running')").get();
+    if (pending) return null;
+    const id = this.db.prepare("INSERT INTO jobs (kind, status, created_at, last_event_at, note) VALUES ('merge', 'waiting', ?, ?, ?)")
+      .run(now, now, `auto: ${reason}`).lastInsertRowid;
+    return Number(id);
+  }
+
   /** Milliseconds until a waiting update job runs (for the panel). */
   eta(job, now = Date.now()) {
     if (job.status !== "waiting") return null;
     if (job.kind !== "update" || job.force) return 0;
     const quiet = job.last_event_at + this.quietMs - now;
-    const ceiling = job.created_at + this.maxWaitMs - now;
+    const ceiling = job.created_at + Math.min(job.max_wait_ms ?? Infinity, this.maxWaitMs) - now;
     return Math.max(0, Math.min(quiet, ceiling));
   }
 
   async tick() {
-    if (this.busy) return;
     const now = Date.now();
+    this.observe(now);
+    if (this.busy) return;
     const job = this.db.prepare("SELECT * FROM jobs WHERE status = 'waiting' ORDER BY id").all().find((j) => this.eta(j, now) === 0);
     if (!job) return;
     this.busy = true;
@@ -178,7 +240,7 @@ export class Publisher {
         unchanged++;
         return;
       }
-      writeFileSync(join(this.out, path), page.html);
+      writeAtomic(join(this.out, path), page.html);
       this.deps.outputs[outputId].hash = hashOf(page.html);
       bytes += gzipSync(page.html).length;
       written.push(path);
@@ -296,8 +358,7 @@ export class Publisher {
     const files = [];
     let bytes = 0;
     const write = (file, content) => {
-      mkdirSync(dirname(join(dataDir, file)), { recursive: true });
-      writeFileSync(join(dataDir, file), content);
+      writeAtomic(join(dataDir, file), content);
       files.push(file);
       bytes += gzipSync(content).length;
     };
@@ -316,29 +377,53 @@ export class Publisher {
     } else {
       this.manifest.delta = null;
     }
-    this.pruneDeltas();
 
     const holes = this.tombstones();
     if (holes.size) {
       const tomb = holes.serialize();
-      write("index/deleted.bin", tomb);
-      this.manifest.deleted = { file: "index/deleted.bin", count: holes.size, version: hashOf(tomb) };
+      const version = hashOf(tomb);
+      write(`tomb/${version}.bin`, tomb); // immutable: never overwritten in place
+      this.manifest.deleted = { file: `tomb/${version}.bin`, count: holes.size, version };
     } else {
       delete this.manifest.deleted;
     }
-    write("manifest.json", JSON.stringify(this.manifest));
+    write("manifest.json", JSON.stringify(this.manifest)); // last: the switch to the new snapshot
+    this.prune();
     return { files, bytes, deltaCars: cars.length, tombstones: holes.size };
   }
 
-  /** Keeps the current and the previous delta (visitors mid-session may still use it). */
-  pruneDeltas() {
-    const dir = join(this.out, "data/delta");
-    if (!existsSync(dir)) return;
-    const keep = new Set([this.manifest.delta?.version, this.previousDelta].filter(Boolean));
-    for (const name of readdirSync(dir)) {
-      if (!keep.has(name.replace(/\.json$/, ""))) rmSync(join(dir, name), { recursive: true, force: true });
+  /** Gzip bytes a visitor downloads for the current delta (segment + tombstones, not cards). */
+  deltaBytesGzip() {
+    const d = this.manifest.delta;
+    const files = [d?.file, this.manifest.deleted?.file].filter(Boolean);
+    return files.reduce((sum, f) => sum + gzipSync(readFileSync(join(this.out, "data", f))).length, 0);
+  }
+
+  /**
+   * Records what the manifest just published points to, and deletes deltas,
+   * tombstones and base generations that none of the last KEEP manifests uses.
+   */
+  prune() {
+    const m = this.manifest;
+    const now = { delta: m.delta?.version ?? null, tomb: m.deleted?.file ?? null, gen: m.generation ?? 0 };
+    for (const [kind, id] of Object.entries(now)) {
+      const h = this.history[kind];
+      h.push(id);
+      while (h.length > KEEP) h.shift();
     }
-    this.previousDelta = this.manifest.delta?.version ?? null;
+    const keep = (kind) => new Set(this.history[kind].filter((x) => x !== null));
+    const data = join(this.out, "data");
+    const sweep = (dir, kept, idOf) => {
+      if (!existsSync(join(data, dir))) return;
+      for (const name of readdirSync(join(data, dir))) if (!kept.has(idOf(name))) rmSync(join(data, dir, name), { recursive: true, force: true });
+    };
+    const deltas = keep("delta");
+    sweep("delta", deltas, (name) => name.replace(/\.json$/, ""));
+    const tombs = keep("tomb");
+    sweep("tomb", tombs, (name) => `tomb/${name}`);
+    const gens = keep("gen");
+    sweep("g", gens, (name) => Number(name));
+    if (!gens.has(0)) for (const dir of ["index", "cards", "docs", "search"]) rmSync(join(data, dir), { recursive: true, force: true }); // generation 0: the full build's
   }
 
   // ------------------------------------------------------------ merge
@@ -355,24 +440,28 @@ export class Publisher {
     }).sort(newestFirst);
     const before = { delta: this.manifest.delta?.count ?? 0, tombstones: this.manifest.deleted?.count ?? 0 };
     const schema = { ...this.schema, pages: this.manifest.pages !== false };
-    const { files } = buildIndex(records, schema);
+    const { manifest, files } = buildIndex(records, schema);
+    // a new generation in its own directory: visitors on the previous manifest
+    // keep reading the previous generation's files, unchanged
+    const generation = (this.manifest.generation ?? 0) + 1;
+    const prefix = `g/${generation}/`;
     const dataDir = join(this.out, "data");
-    rmSync(join(dataDir, "delta"), { recursive: true, force: true });
-    rmSync(join(dataDir, "index/deleted.bin"), { force: true });
     let indexBytes = 0;
     let written = 0;
     for (const [path, content] of Object.entries(files)) {
-      if (!schema.pages && path.startsWith("docs/")) continue;
-      const target = join(dataDir, path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, content);
+      if (path === "manifest.json" || (!schema.pages && path.startsWith("docs/"))) continue;
+      writeAtomic(join(dataDir, prefix + path), content);
       written++;
       if (!path.startsWith("cards/") && !path.startsWith("docs/")) indexBytes += gzipSync(content).length;
     }
+    prefixManifest(manifest, prefix);
+    manifest.generation = generation;
+    writeAtomic(join(dataDir, "manifest.json"), JSON.stringify(manifest)); // last: the switch
+    this.manifest = manifest;
+    this.prune();
     writeFileSync(join(this.stateDir, "doc-order.json"), JSON.stringify(records.map((r) => r.id)));
     writeFileSync(join(this.stateDir, "base-sort.json"), JSON.stringify(baseSortState(records, this.schema)));
     this.db.prepare("DELETE FROM delta").run();
-    this.previousDelta = null;
     this.reload();
     return { cars: records.length, foldedDelta: before.delta, purgedTombstones: before.tombstones, files: written, indexBytesGzip: indexBytes, mergeMs: performance.now() - t0 };
   }
@@ -432,8 +521,8 @@ export class Publisher {
       child.on("exit", (code) => (code === 0 ? resolve(log) : reject(new Error(`build exited with ${code}\n${log.slice(-2000)}`))));
     });
     this.db.prepare("DELETE FROM delta").run();
-    this.previousDelta = null;
     this.reload();
+    this.history = { delta: [null], tomb: [null], gen: [0] }; // the build replaced everything
     setMeta(this.db, "index_stale_since", null);
     return { cars: lines.length, exportMs: Date.now() - t0, log: output.trim().split("\n").slice(0, 8) };
   }

@@ -89,7 +89,7 @@ after the first (`QUIET_MS`, `MAX_WAIT_MS`), or when forced with "Run now". It:
    index files stay immutable (and cached by browsers); cars added or changed
    since then live in a small **delta segment** (`data/delta/<version>.json`
    plus its cards), and base positions that are gone or superseded are
-   **tombstones** (`data/index/deleted.bin`). The browser combines them at
+   **tombstones** (`data/tomb/<hash>.bin`). The browser combines them at
    query time — facet bitmaps are base ∪ delta, counts add up, ranges filter
    the delta's values directly, and for every sort each delta car carries its
    insertion rank in the base order, so two sorted streams are interleaved
@@ -99,14 +99,46 @@ after the first (`QUIET_MS`, `MAX_WAIT_MS`), or when forced with "Run now". It:
    edges.
 
 "Merge segments" folds the delta and the tombstones into a fresh base index
-built from SQLite (index, cards and docs files; ~3 s for 100,000 cars) without
-re-rendering pages. "Run full rebuild" is only needed for template or code
+built from SQLite (index, cards and docs files, written as a new generation
+under `data/g/<n>/`; ~3 s for 100,000 cars) without re-rendering pages. It is
+also queued automatically when the delta passes 2,000 cars and traffic is calm
+(or at 10,000 cars). "Run full rebuild" is only needed for template or code
 changes.
+
+Every file a manifest points to is immutable, `manifest.json` is replaced
+atomically and last, and the files of the last two manifests stay on disk; a
+visitor who still finds a file gone starts over from the new manifest.
+Transient errors (5xx, 429, network) are retried with backoff, and the site's
+JavaScript is a single bundle so a failed download can be retried as a whole.
 
 Tabs: **Vehicles** (CRUD), **Jobs** (pending on top: waiting → running →
 finished, with the coalesced outbox and what was written), **Dependencies**
 (the tree of files built from a vehicle, plus a "what if this field changes"
 simulator).
+
+## Proofs
+
+`proofs/` checks the design formally (Lean 4 and TLA+):
+
+| | What | How |
+|---|---|---|
+| T1 | coalescing publishes exactly the keys whose value changed | Lean: `StaticSite/Coalesce.lean` |
+| T2 | pages whose recorded reads avoid every changed key do not change | Lean: `StaticSite/Deps.lean` |
+| T3 | base + delta − tombstones = the live data (filters, AND/OR, counts, rank merge) | Lean: `StaticSite/Segments.lean` |
+| T4 | every change is published within the max wait in force when its job opened | Lean: `StaticSite/Latency.lean` |
+| T5 | Schmitt trigger flips ≤ 1 + total variation / band width | Lean: `StaticSite/Schmitt.lean` |
+| — | `CatalogEngine` agrees with an executable Lean specification | differential test: `proofs/diff.js` |
+| — | visitors never mix files of two versions, and always finish loading | TLA+ model check: `proofs/tla/Publish.tla` |
+
+```sh
+npm run proofs        # lake build (checks T1–T5) + differential test (needs elan)
+npm run proofs:tla    # TLC on three protocol variants (needs Java + tla2tools.jar)
+```
+
+The proofs are about models: they assume rendering is deterministic and that
+every read goes through the tracking Proxy, and they say nothing about the
+JavaScript runtime, floating point or the CDN. `test/publish.test.js` checks
+the protocol on the real publisher.
 
 ## Publishing (GitHub Pages)
 

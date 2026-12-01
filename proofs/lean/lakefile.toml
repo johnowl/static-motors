@@ -1,0 +1,9 @@
+name = "static_site"
+defaultTargets = ["StaticSite", "spec"]
+
+[[lean_lib]]
+name = "StaticSite"
+
+[[lean_exe]]
+name = "spec"
+root = "Spec"

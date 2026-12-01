@@ -275,7 +275,9 @@ async function loadJobs() {
   const { counts } = jobsData;
   $("job-counts").innerHTML = ["waiting", "running", "finished", "failed"]
     .map((st) => `<span class="badge ${st}">${st} ${counts[st] ?? 0}</span>`).join("");
-  $("debounce").textContent = `debounce: ${QUIET / 1000}s quiet · ${MAXWAIT / 1000}s max wait`;
+  const c = jobsData.control;
+  $("debounce").textContent = `debounce: ${(QUIET / 1000).toFixed(1)}s quiet · ${(MAXWAIT / 1000).toFixed(0)}s max wait`
+    + (c ? ` · traffic ${c.rate} events/s (${c.busy ? "busy" : "calm"}) · gain ×${c.gain}` : "");
   const details = new Map();
   await Promise.all([...open].map(async (id) => {
     if (jobsData.jobs.some((j) => j.id === id)) details.set(id, await api(`jobs/${id}`));
@@ -283,7 +285,7 @@ async function loadJobs() {
   $("jobs").innerHTML = jobsData.jobs.map((j) => {
     const main = `<tr class="job" data-job="${j.id}">
       <td class="mono">#${j.id}</td>
-      <td>${{ full_build: "full build", compact: "merge", merge: "merge" }[j.kind] ?? "update"}</td>
+      <td>${{ full_build: "full build", compact: "merge", merge: "merge" }[j.kind] ?? "update"}${j.note ? ` <span class="muted">(${esc(j.note)})</span>` : ""}</td>
       <td><span class="badge ${j.status}">${j.status}</span></td>
       <td class="muted">${ago(j.created_at)}</td>
       <td>${jobChanges(j)}</td>

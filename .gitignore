@@ -9,3 +9,8 @@ data/img/
 .cert/
 .DS_Store
 bench-run/
+talk/*.html
+talk/*.pdf
+proofs/lean/.lake/
+proofs/tla/states/
+*.tmp

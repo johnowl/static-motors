@@ -4,7 +4,26 @@
   <meta name="description" content="A 100% static car catalog: faceted filtering over {{ site.count | num }} listings runs in your browser with Roaring bitmaps.">
   <link rel="canonical" href="{{ site_url }}/">
   <link rel="preload" href="{{ root }}data/manifest.json" as="fetch" crossorigin>
-  <script type="module" src="{{ root }}app.js"></script>
+  <script type="module">
+    // app.js is a single bundle, so a failed download (a 503 from a busy host) is
+    // retried under a new URL: browsers remember a failed import for that URL.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const src = new URL("{{ root }}app.js", location.href);
+        if (attempt) src.searchParams.set("retry", attempt);
+        await import(src.href);
+        break;
+      } catch (err) {
+        if (attempt === 4) {
+          console.error(err);
+          const perf = document.getElementById("perf");
+          if (perf) perf.textContent = "Filters are unavailable right now. Reload the page to try again.";
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300 * 3 ** attempt * (0.5 + Math.random())));
+      }
+    }
+  </script>
 {% endblock %}
 {% block content %}
   <header class="topbar">

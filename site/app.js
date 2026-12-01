@@ -5,10 +5,12 @@
 //   2. index/core.bin (facet bitmaps) downloads in the background.
 //   3. range/sort files are fetched only when a range filter or sort needs them.
 
-import { CatalogEngine, mergeDeltaIntoManifest } from "./lib/engine.js";
-import { PAINT } from "./lib/car-art.js";
-import { thumbHashToDataURL } from "./lib/thumbhash.js";
-import { cardHtml } from "./lib/card.js";
+// Bundled into a single dist/app.js by scripts/bundle.js (one request that can be
+// retried as a whole; see the loader in templates/index.liquid).
+import { CatalogEngine, mergeDeltaIntoManifest } from "../src/engine.js";
+import { PAINT } from "../src/car-art.js";
+import { thumbHashToDataURL } from "thumbhash";
+import { cardHtml } from "../src/card.js";
 
 const siteRoot = new URL("./", import.meta.url);
 const DATA = new URL("data/", siteRoot).href;
@@ -28,7 +30,20 @@ let displayedListing = initialListing;
 
 let manifest;
 let engine = null;
-let corePromise;
+let corePromise = null;
+/** The core bitmaps (+ tombstones): loaded once, retried after a failure. */
+function loadCore() {
+  corePromise ??= Promise.all([
+    fetchBuffer(manifest.core.file),
+    manifest.deleted?.count ? fetchBuffer(manifest.deleted.file) : null, // cars removed since the base was built
+  ]).then(([buf, removed]) => {
+    engine = new CatalogEngine(manifest, buf, removed, delta);
+  }).catch((err) => {
+    corePromise = null;
+    throw err;
+  });
+  return corePromise;
+}
 let state;
 let renderToken = 0;
 const facetByField = new Map();
@@ -43,10 +58,52 @@ const resourceLoads = new Map();
 
 // ------------------------------------------------------------------ data
 
-async function fetchOk(path) {
-  const res = await fetch(DATA + path);
-  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-  return res;
+// Every file the manifest points to is immutable, and the publisher keeps the
+// last few versions on disk (proofs/tla/Publish.tla). A missing one means this
+// page holds a manifest that is no longer current: start over with the new one.
+// Transient failures (network errors, 429, 5xx — a CDN or host under load) are
+// retried with exponential backoff and jitter.
+const ATTEMPTS = 5;
+const transient = (status) => status === 429 || status >= 500;
+const backoff = (attempt, retryAfter) => new Promise((resolve) =>
+  setTimeout(resolve, Math.min(10000, Number(retryAfter) * 1000 || 300 * 3 ** attempt * (0.5 + Math.random()))));
+
+async function fetchOk(path, init) {
+  for (let attempt = 1; ; attempt++) {
+    let res;
+    try {
+      res = await fetch(DATA + path, init);
+    } catch (err) {
+      if (attempt >= ATTEMPTS) throw err; // offline, DNS, connection reset…
+      await backoff(attempt);
+      continue;
+    }
+    if (res.ok) return res;
+    if (res.status === 404 && path !== "manifest.json") startOver();
+    if (!transient(res.status) || attempt >= ATTEMPTS) throw new Error(`${path}: HTTP ${res.status}`);
+    await backoff(attempt, res.headers.get("retry-after"));
+  }
+}
+
+/** Shares one load per key, but forgets failures so the next caller tries again. */
+function once(cache, key, load) {
+  if (!cache.has(key)) {
+    cache.set(key, load().catch((err) => {
+      cache.delete(key);
+      throw err;
+    }));
+  }
+  return cache.get(key);
+}
+
+function startOver() {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem("startedOver") ?? 0) < 30000) return; // never loop
+    sessionStorage.setItem("startedOver", String(Date.now()));
+  } catch {
+    return;
+  }
+  location.reload();
 }
 const fetchJson = async (path) => (await fetchOk(path)).json();
 const fetchBuffer = async (path) => (await fetchOk(path)).arrayBuffer();
@@ -54,11 +111,7 @@ const fetchBuffer = async (path) => (await fetchOk(path)).arrayBuffer();
 // Fetches records by doc id from fixed-size chunk files, one request per chunk.
 function loadChunked({ path, chunkSize }, ids, decode = (row) => row) {
   const chunks = [...new Set(ids.map((id) => Math.floor(id / chunkSize)))];
-  for (const c of chunks) {
-    const key = `${path}${c}`;
-    if (!docChunks.has(key)) docChunks.set(key, fetchJson(`${path}${c}.json`));
-  }
-  return Promise.all(chunks.map((c) => docChunks.get(`${path}${c}`))).then((loaded) => {
+  return Promise.all(chunks.map((c) => once(docChunks, `${path}${c}`, () => fetchJson(`${path}${c}.json`)))).then((loaded) => {
     const byChunk = new Map(chunks.map((c, i) => [c, loaded[i]]));
     return ids.map((id) => decode(byChunk.get(Math.floor(id / chunkSize))[id % chunkSize]));
   });
@@ -86,12 +139,7 @@ const loadDocs = (ids) => loadChunked(manifest.docs, ids);
 
 function ensureResources() {
   return Promise.all(
-    engine.missing(state).map((r) => {
-      if (!resourceLoads.has(r.file)) {
-        resourceLoads.set(r.file, fetchBuffer(r.file).then((buf) => engine.attach(r, buf)));
-      }
-      return resourceLoads.get(r.file);
-    }),
+    engine.missing(state).map((r) => once(resourceLoads, r.file, () => fetchBuffer(r.file).then((buf) => engine.attach(r, buf)))),
   );
 }
 
@@ -498,11 +546,10 @@ let suggestTimer = 0;
 
 async function ensureSearch() {
   if (!manifest.search) return false;
-  await corePromise;
+  await loadCore();
   if (!engine.search) {
     const r = engine.searchResource();
-    if (!resourceLoads.has(r.file)) resourceLoads.set(r.file, fetchBuffer(r.file).then((buf) => engine.attach(r, buf)));
-    await resourceLoads.get(r.file);
+    await once(resourceLoads, r.file, () => fetchBuffer(r.file).then((buf) => engine.attach(r, buf)));
   }
   return true;
 }
@@ -654,7 +701,18 @@ function renderResultDetails(result, listing) {
   renderPerf(result);
 }
 
-async function update({ push = true } = {}) {
+/** Renders the current state; if a file could not be loaded, says so and offers a retry. */
+async function update(options) {
+  try {
+    await render(options);
+  } catch (err) {
+    console.error(err);
+    $("perf").innerHTML = `Could not load part of the catalog (${esc(err.message ?? String(err))}). <button type="button" class="retry" id="retry">Try again</button>`;
+    $("retry").addEventListener("click", () => update({ push: false }), { once: true });
+  }
+}
+
+async function render({ push = true } = {}) {
   const token = ++renderToken;
   writeUrl(push);
   renderChips();
@@ -673,7 +731,7 @@ async function update({ push = true } = {}) {
   } else {
     if (!engine) {
       $("perf").textContent = "Loading the bitmap index…";
-      await corePromise;
+      await loadCore();
     }
     if (engine.missing(state).length) {
       $("perf").textContent = "Loading index for this filter…";
@@ -692,7 +750,7 @@ async function update({ push = true } = {}) {
   }
   if (token !== renderToken) return;
   if (listing && !engine) {
-    await corePromise;
+    await loadCore();
     if (token === renderToken) renderResultDetails(engine.query(state), listing);
   } else {
     renderPerf(result);
@@ -740,7 +798,7 @@ const liveCount = () => manifest.count + (manifest.delta?.count ?? 0) - (manifes
 let delta = null; // segment with cars added or changed since the base index
 
 async function boot() {
-  manifest = await fetchJson("manifest.json");
+  manifest = await (await fetchOk("manifest.json", { cache: "no-cache" })).json(); // revalidated: it is the only mutable file
   if (manifest.delta?.count) {
     delta = await fetchJson(manifest.delta.file);
     mergeDeltaIntoManifest(manifest, delta); // new facet values (e.g. a new make) appear in the sidebar
@@ -784,11 +842,7 @@ async function boot() {
   buildSidebar();
   $("sort").value = state.sort;
   setupSearch();
-  // Cars removed since the last full build ("tombstones") are subtracted from every result.
-  const deleted = manifest.deleted?.count ? fetchBuffer(`${manifest.deleted.file}?v=${manifest.deleted.version}`) : null;
-  corePromise = Promise.all([fetchBuffer(manifest.core.file), deleted]).then(([buf, removed]) => {
-    engine = new CatalogEngine(manifest, buf, removed, delta);
-  });
+  loadCore().catch(() => {}); // in the background; a failure surfaces (and is retried) on first use
   window.addEventListener("popstate", () => {
     state = readUrl();
     $("sort").value = state.sort;
