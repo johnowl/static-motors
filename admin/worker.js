@@ -462,6 +462,7 @@ export class Publisher {
     }
     prefixManifest(manifest, prefix);
     manifest.generation = generation;
+    manifest.assets = this.manifest.assets; // code assets do not change with the data
     writeAtomic(join(dataDir, "manifest.json"), JSON.stringify(manifest)); // last: the switch
     this.manifest = manifest;
     this.prune();

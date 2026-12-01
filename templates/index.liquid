@@ -4,7 +4,7 @@
   <meta name="description" content="A 100% static car catalog: faceted filtering over {{ site.count | num }} listings runs in your browser with Roaring bitmaps.">
   <link rel="canonical" href="{{ site_url }}/">
   <link rel="preload" href="{{ root }}data/manifest.json" as="fetch" crossorigin>
-  <link rel="modulepreload" href="{{ root }}app.js">
+  <link rel="modulepreload" href="{{ root }}{{ assets.app }}">
   <script>
     // Start what the page needs now, not after app.js has run and read the manifest.
     // A link to results (any query string) needs the index at once, and its
@@ -26,16 +26,32 @@
     })();
   </script>
   <script type="module">
-    // app.js is a single bundle, so a failed download (a 503 from a busy host) is
-    // retried under a new URL: browsers remember a failed import for that URL.
+    // The app is one bundle named by its hash: this page always runs the code it
+    // was built with. A failed download (a 503 from a busy host) is retried under
+    // a new URL, since browsers remember a failed import for that URL. If the
+    // bundle is gone (this page came from a cache, and a newer site replaced it),
+    // the page reloads once to get the current HTML (proofs/tla/Deploy.tla).
+    const src = new URL("{{ root }}{{ assets.app }}", location.href);
+    const reloadOnce = () => {
+      try {
+        if (Date.now() - Number(sessionStorage.getItem("startedOver") ?? 0) < 30000) return false;
+        sessionStorage.setItem("startedOver", String(Date.now()));
+      } catch {
+        return false;
+      }
+      location.reload();
+      return true;
+    };
     for (let attempt = 0; ; attempt++) {
       try {
-        const src = new URL("{{ root }}app.js", location.href);
-        if (attempt) src.searchParams.set("retry", attempt);
-        await import(src.href);
+        const url = new URL(src);
+        if (attempt) url.searchParams.set("retry", attempt);
+        await import(url.href);
         break;
       } catch (err) {
-        if (attempt === 4) {
+        const gone = (await fetch(src, { method: "HEAD", cache: "no-store" }).catch(() => null))?.status === 404;
+        if ((gone || attempt === 4) && reloadOnce()) break;
+        if (gone || attempt === 4) {
           console.error(err);
           const perf = document.getElementById("perf");
           if (perf) perf.textContent = "Filters are unavailable right now. Reload the page to try again.";

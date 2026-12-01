@@ -6,7 +6,7 @@
   <title>{% block title %}{{ site.name }}{% endblock %}</title>
   {% block head %}{% endblock %}
   <link rel="icon" href="{{ root }}favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="{{ root }}styles.css">
+  <link rel="stylesheet" href="{{ root }}{{ assets.css }}">
 </head>
 <body class="{% block body_class %}{% endblock %}">
 {% block content %}{% endblock %}

@@ -10,7 +10,7 @@
 //   --copy-images         copy photos into the output instead of symlinking them
 
 import { bundle } from "./bundle.js";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { buildIndex } from "../src/indexer.js";
@@ -23,7 +23,10 @@ const args = {};
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i += 2) args[argv[i].replace(/^--/, "")] = argv[i + 1];
 const input = args.in ?? "data/cars.jsonl";
-const out = args.out ?? "dist";
+// The site is built next to the live one and swapped in at the end, so a
+// rebuild never takes the served site down (it used to be deleted first).
+const target = args.out ?? "dist";
+const out = `${target}.next`;
 const stateDir = args.state ?? "state";
 const schema = JSON.parse(readFileSync(args.schema ?? "schema/cars.json", "utf8"));
 if (args["cards-chunk"] && schema.cards) schema.cards.chunkSize = Number(args["cards-chunk"]);
@@ -43,8 +46,9 @@ const { files, manifest } = buildIndex(records, schema);
 const t2 = performance.now();
 
 rmSync(out, { recursive: true, force: true });
-cpSync("site", out, { recursive: true, filter: (src) => !src.endsWith(".js") });
-bundle(out); // site/app.js + src/*.js + thumbhash → one dist/app.js
+cpSync("site", out, { recursive: true, filter: (src) => !/\.(js|css)$/.test(src) });
+manifest.assets = bundle(out); // app.<hash>.js, styles.<hash>.css: named by every page
+files["manifest.json"] = JSON.stringify(manifest);
 // Photos are large and many: link them instead of copying (unless the host needs real files).
 if (imageDir && existsSync(imageDir)) {
   const target = join(out, dirname(schema.image.path));
@@ -148,4 +152,20 @@ console.log(`  one docs chunk: ${kb(one.raw).trim()} raw / ${kb(one.gz).trim()} 
 if (oneCard) console.log(`  one cards chunk: ${kb(oneCard.raw).trim()} raw / ${kb(oneCard.gz).trim()} gzip (results page)`);
 const published = paths.filter((p) => withPages || !p.startsWith("docs/")).length + (withPages ? records.length : 0) + 1 + sitemaps.length + 2;
 console.log(`  files to deploy: ${published.toLocaleString("en")} (+ ${thumbs.size.toLocaleString("en")} photos)\n`);
-console.log(`Site written to ${out}/`);
+// ---- swap: the previous site's code assets stay for pages still cached by
+// browsers (HTML lives up to 10 minutes); everything else is replaced at once
+if (existsSync(target)) {
+  try {
+    const previous = JSON.parse(readFileSync(join(target, "data/manifest.json"), "utf8")).assets ?? {};
+    for (const name of Object.values(previous)) {
+      if (existsSync(join(target, name)) && !existsSync(join(out, name))) cpSync(join(target, name), join(out, name));
+    }
+  } catch {
+    // no previous manifest: nothing to keep
+  }
+  rmSync(`${target}.old`, { recursive: true, force: true });
+  renameSync(target, `${target}.old`);
+}
+renameSync(out, target);
+rmSync(`${target}.old`, { recursive: true, force: true });
+console.log(`Site written to ${target}/`);

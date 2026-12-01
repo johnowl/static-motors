@@ -11,6 +11,7 @@ import { CatalogEngine, mergeDeltaIntoManifest } from "../src/engine.js";
 import { PAINT } from "../src/car-art.js";
 import { thumbHashToDataURL } from "thumbhash";
 import { cardHtml } from "../src/card.js";
+import { FORMAT } from "../src/format.js";
 
 const siteRoot = new URL("./", import.meta.url);
 const DATA = new URL("data/", siteRoot).href;
@@ -885,6 +886,11 @@ let delta = null; // segment with cars added or changed since the base index
 
 async function boot() {
   manifest = await (await fetchOk("manifest.json", { cache: "no-cache" })).json(); // revalidated: it is the only mutable file
+  if ((manifest.format ?? 1) !== FORMAT) {
+    // data newer (or older) than this code: never read it; reload for the matching HTML and code
+    startOver();
+    throw new Error(`data format ${manifest.format}, this page understands ${FORMAT}: reload the page`);
+  }
   if (manifest.delta?.count) {
     delta = await fetchJson(manifest.delta.file);
     mergeDeltaIntoManifest(manifest, delta); // new facet values (e.g. a new make) appear in the sidebar

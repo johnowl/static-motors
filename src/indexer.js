@@ -9,6 +9,7 @@
 // Doc ids are positions 0..n-1 in the order records are given (the build sorts
 // by listing date, so "newest first" is simply ascending id order).
 
+import { FORMAT } from "./format.js";
 import { RoaringBitmap } from "./roaring.js";
 import { indexTokens, keyTokens, normalize } from "./text.js";
 
@@ -290,7 +291,7 @@ export function buildIndex(records, schema) {
   }
 
   const manifest = {
-    version: 1,
+    format: FORMAT, // what app.js checks before reading anything else
     name: schema.name,
     itemName: schema.itemName,
     pageSize: schema.pageSize ?? 24,

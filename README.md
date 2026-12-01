@@ -111,6 +111,14 @@ visitor who still finds a file gone starts over from the new manifest.
 Transient errors (5xx, 429, network) are retried with backoff, and the site's
 JavaScript is a single bundle so a failed download can be retried as a whole.
 
+Code follows the same rule as data (`proofs/tla/Deploy.tla`): the bundle and
+the stylesheet are published as `app.<hash>.js` and `styles.<hash>.css` and
+every page names the ones it was built with; the manifest carries the data
+`format` (`src/format.js`) and app.js reloads the page instead of reading a
+format it does not know; a page whose bundle is gone reloads once. A build is
+written next to the live site and swapped in at the end (the previous code
+assets are kept), so a rebuild no longer takes the site down.
+
 The home page starts `app.js` and the current index files with the HTML
 (`modulepreload` / `preload`; high priority on links to results, low on the
 plain home page, where a link to results also hides the pre-rendered listing

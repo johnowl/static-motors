@@ -86,7 +86,9 @@ export function createRenderer({ root = "templates", manifest, site, siteUrl, im
     }
   }
 
-  const common = { site: track("site", site), site_url: siteUrl, image };
+  // code assets by content hash (scripts/bundle.js); older manifests had none
+  const assets = manifest.assets ?? { app: "app.js", css: "styles.css" };
+  const common = { site: track("site", site), site_url: siteUrl, image, assets };
 
   return {
     renderHome: (records) => render("index", {
