@@ -48,6 +48,7 @@ import { buildIndex } from "../src/indexer.js";
 import { baseSortState, buildDelta } from "../src/segments.js";
 import { loadThumbs, siteData } from "../scripts/data.js";
 import { Scheduler } from "../src/control.js";
+import { jobTelemetry, newTraceId, send as sendOps } from "./ops.js";
 import { FORMAT } from "../src/format.js";
 import { changedTemplates, installRelease, loadChannels, materialize, openRelease, saveChannels } from "../scripts/release.js";
 import { row, setMeta } from "./db.js";
@@ -172,21 +173,27 @@ export class Publisher {
     if (!job) return;
     this.busy = true;
     const started = Date.now();
+    const traceId = newTraceId(); // one id per job: its log line and anything correlated with it
     this.db.prepare("UPDATE jobs SET status = 'running', started_at = ? WHERE id = ?").run(started, job.id);
+    let summary;
+    let error;
     try {
-      const summary = job.kind === "full_build" ? await this.fullBuild(job)
+      summary = job.kind === "full_build" ? await this.fullBuild(job)
         : job.kind === "merge" || job.kind === "compact" ? this.merge(job)
         : job.kind === "beta" ? this.publishBeta()
         : job.kind === "promote" ? this.promote()
         : this.update(job);
       summary.ms = Date.now() - started;
+      summary.traceId = traceId;
       this.db.prepare("UPDATE jobs SET status = 'finished', finished_at = ?, summary = ? WHERE id = ?").run(Date.now(), JSON.stringify(summary), job.id);
     } catch (err) {
-      console.error(`job #${job.id} failed`, err);
+      error = err;
+      console.error(`job #${job.id} failed (trace ${traceId})`, err);
       this.db.prepare("UPDATE jobs SET status = 'failed', finished_at = ?, error = ? WHERE id = ?").run(Date.now(), String(err.stack ?? err), job.id);
     } finally {
       this.busy = false;
     }
+    sendOps(jobTelemetry(job, { summary, error, ms: Date.now() - started, traceId })).catch(() => {});
   }
 
   // ------------------------------------------------------- update job
