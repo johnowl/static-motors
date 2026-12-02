@@ -39,7 +39,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { gzipSync } from "node:zlib";
 import { createRenderer } from "../src/render.js";
 import { DepsIndex, hashOf } from "../src/deps.js";
@@ -55,12 +55,17 @@ import { row, setMeta } from "./db.js";
 
 const KEEP = 2; // versions and generations kept on disk (Keep in proofs/tla/Publish.tla)
 
+/** Files written since the last send (absolute or relative to the cwd): an
+ *  incremental send copies exactly these instead of scanning the site. */
+const written = new Set();
+
 /** Replaces a file atomically: a reader gets the old bytes or the new ones, never a mix. */
 function writeAtomic(file, content) {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, content);
   renameSync(tmp, file);
+  written.add(file);
 }
 
 /** Points every base-index path of a manifest into a generation directory. */
@@ -213,14 +218,30 @@ export class Publisher {
     sendOps(jobTelemetry(job, { summary, error, ms: Date.now() - started, traceId })).catch(() => {});
   }
 
+  /** What jobs wrote since the last send, as paths inside the site (photos live
+   *  outside it, in the image folder the site's img/ points to). */
+  writtenPaths() {
+    const out = resolve(this.out);
+    const images = resolve(this.schema.image.dir);
+    const imgPrefix = dirname(this.schema.image.path ?? "img/{id}.webp"); // "img"
+    const paths = [];
+    for (const f of written) {
+      const abs = resolve(f);
+      if (abs.startsWith(out + sep)) paths.push(relative(out, abs).split(sep).join("/"));
+      else if (abs.startsWith(images + sep)) paths.push(`${imgPrefix}/${relative(images, abs).split(sep).join("/")}`);
+    }
+    return paths.filter((p) => p !== "data/manifest.json");
+  }
+
   /** Sends the site (PUBLISH_TARGET); on failure, tries again in 30 s or after the next job. */
   async sendSite() {
     const st = this.syncState;
     const started = Date.now();
     const full = st.first || st.full || started - st.fullAt > 3_600_000;
     try {
-      // 2 s of margin: a file written just before the last send started is sent again, never missed
-      const r = await this.sync({ full, checksum: st.first, since: st.sentFrom - 2000 });
+      const files = full ? null : this.writtenPaths();
+      written.clear();
+      const r = await this.sync({ full, checksum: st.first, files });
       this.syncState = { pending: false, first: false, full: false, retryAt: 0, sentFrom: started, fullAt: full ? started : st.fullAt };
       console.log(`site sent in ${r.ms} ms (${r.mode}${r.files === null ? "" : `, ${r.files} files`})`);
     } catch (err) {
@@ -506,6 +527,8 @@ export class Publisher {
     writeFileSync(tmp, cars.map((c) => JSON.stringify(c)).join("\n") + "\n");
     const r = spawnSync(process.execPath, ["scripts/photos.js", "--in", tmp, "--out", this.schema.image.dir, "--workers", "2", ...(process.env.PHOTO_ARGS ?? "").split(/\s+/).filter(Boolean)], { encoding: "utf8" });
     if (r.status !== 0) throw new Error(`photo rendering failed: ${r.stderr}`);
+    for (const c of cars) written.add(this.photoPath(c.id));
+    written.add(join(this.schema.image.dir, "thumbs.tsv"));
     this.thumbs = loadThumbs(this.schema);
   }
 
@@ -670,6 +693,7 @@ export class Publisher {
       for (const id of ids) xml = xml.replace(new RegExp(`<url><loc>[^<]*/car/${id}\\.html</loc>.*?</url>\\n?`), "");
       if (xml.length !== before) {
         writeFileSync(path, xml);
+        written.add(path);
         changed.push(f);
       }
     }
@@ -683,6 +707,7 @@ export class Publisher {
     const path = join(this.out, last);
     const urls = cars.map((c) => `<url><loc>${this.siteUrl}/car/${c.id}.html</loc><lastmod>${c.listed_at}</lastmod></url>`).join("\n");
     writeFileSync(path, readFileSync(path, "utf8").replace("</urlset>", `${urls}\n</urlset>`));
+    written.add(path);
     return [last];
   }
 
