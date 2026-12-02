@@ -67,7 +67,16 @@ Veja o carro de id 70.000 escrito em 32 bits:
 
 ![O número 70.000 escrito em 32 bits. Os 16 bits da esquerda, destacados em azul, valem 1 e são a chave. Os 16 bits da direita, destacados em laranja, valem 4.464 e são o valor.](img/roaring-id.png)
 
-Os 16 bits de cima valem 1 e os de baixo valem 4.464, porque 70.000 = 1 × 65.536 + 4.464. Cada container cobre 65.536 ids seguidos: o container 0 vai de 0 a 65.535, o container 1 vai de 65.536 a 131.071, e assim por diante.
+Os containers dividem os ids em faixas seguidas de 65.536, como páginas de um livro com 65.536 linhas cada:
+
+| Container (chave) | Faixa de ids |
+|---|---|
+| 0 | 0 a 65.535 |
+| 1 | 65.536 a 131.071 |
+| 2 | 131.072 a 196.607 |
+| … | … |
+
+O 70.000 está entre 65.536 e 131.071, então fica no container 1. Em forma de conta, a chave é a divisão inteira de 70.000 por 65.536, que dá 1 e deixa resto 4.464. É exatamente isso que as duas metades do número representam: os 16 bits de cima valem 1, a chave, e os 16 bits de baixo valem 4.464, o resto.
 
 Então o carro 70.000 fica no container 1, e dentro dele não se guarda o número 70.000, que precisaria de 32 bits, mas só a posição dele dentro da faixa, 4.464, que cabe em 16 bits. É como um endereço: a chave diz o bairro e o container guarda só o número da casa. Para recuperar o id, basta fazer a conta ao contrário:
 
