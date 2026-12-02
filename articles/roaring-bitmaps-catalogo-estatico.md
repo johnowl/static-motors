@@ -8,7 +8,11 @@ Introdução
 
 Quando pensamos em um catálogo com filtros, como uma loja ou um site de carros usados, a arquitetura que vem à cabeça é quase sempre a mesma: o navegador manda os filtros para uma API, a API consulta um banco de dados ou um Elasticsearch e devolve a página de resultados. Cada clique em um filtro vira uma requisição.
 
-Neste artigo vamos ver uma alternativa: um catálogo com 100.000 carros, 18 facetas com contagens, filtros por faixa de preço e quilometragem, busca por texto e quatro ordenações, tudo funcionando em um site 100% estático. Não existe backend respondendo às buscas. Quem faz o trabalho é o navegador, usando uma estrutura de dados chamada **Roaring bitmap**.
+Neste artigo vamos ver uma alternativa: um catálogo com 100.000 carros, 18 facetas com contagens, filtros por faixa de preço e quilometragem, busca por texto e quatro ordenações, tudo funcionando em um site 100% estático.
+
+Faceta é o nome que se dá a cada característica pela qual dá para filtrar a lista, como marca, combustível ou tipo de carroceria. É aquele bloco de checkboxes na lateral de uma loja online, em que cada opção mostra entre parênteses quantos itens você vai encontrar se marcá-la: "Diesel (2.315)", "Gasolina (4.120)". Essa contagem muda a cada filtro escolhido, e é uma das partes mais caras de calcular.
+
+Não existe backend respondendo às buscas. Quem faz o trabalho é o navegador, usando uma estrutura de dados chamada **Roaring bitmap**.
 
 Vamos ver o que é um Roaring bitmap, como o usamos para responder cada parte da consulta, o código fonte das partes principais, os desafios que apareceram e, no fim, uma comparação honesta com um site que tem um backend respondendo cada chamada.
 
