@@ -19,6 +19,7 @@
 {%- if analytics %}
 <div class="consent" id="consent" role="region" aria-label="Privacy choices" hidden>
   <p>We use first-party analytics to improve search and to pick cars <strong>for you</strong>. If you allow it, we keep your visits and your IP address for 90 days. Nothing is shared with third parties.</p>
+  <p class="consent-gpc" hidden>Your browser asks sites not to track you, so we collect nothing unless you choose <strong>Allow</strong> here.</p>
   <div class="consent-actions">
     <button type="button" class="secondary-button" data-consent="no">No thanks</button>
     <button type="button" class="primary-button" data-consent="yes">Allow</button>
@@ -28,6 +29,8 @@
   // privacy choices: shown once, until the visitor decides (site-analytics SDK: sa.consent)
   (() => {
     const box = document.getElementById("consent");
+    // Global Privacy Control / Do Not Track: say that only an explicit Allow turns analytics on
+    if (navigator.globalPrivacyControl === true || navigator.doNotTrack === "1") box.querySelector(".consent-gpc").hidden = false;
     const ask = () => { if (window.sa && window.sa.decision === null) box.hidden = false; };
     window.sa ? ask() : document.getElementById("sa-sdk").addEventListener("load", ask);
     box.addEventListener("click", (e) => {

@@ -79,8 +79,10 @@ const newestFirst = (a, b) => (a.listed_at !== b.listed_at ? (a.listed_at < b.li
 export class Publisher {
   constructor({ db, schema, out = "dist", stateDir = "state", siteUrl = "http://localhost:4173", quietMs = 3000, maxWaitMs = 20000, control = {}, autoMerge = true, channelsFile, sync = null }) {
     Object.assign(this, { db, schema, out, stateDir, siteUrl, autoMerge, channelsFile, sync });
-    // the first send compares contents (the other side may hold an equivalent build)
-    this.syncState = { pending: Boolean(sync), first: true, retryAt: 0 };
+    // the first send compares contents (the other side may hold an equivalent build);
+    // after that, a job's files go alone, and a full send (with deletions) follows
+    // merges, rebuilds, failures and at least every hour
+    this.syncState = { pending: Boolean(sync), first: true, full: true, retryAt: 0, sentFrom: 0, fullAt: 0 };
     this.control = new Scheduler({ quietMs, maxWaitMs, ...control });
     this.busy = false;
     this.reload();
@@ -202,6 +204,7 @@ export class Publisher {
     try {
       if (!error && this.sync) {
         this.syncState.pending = true;
+        if (job.kind !== "update") this.syncState.full = true; // rebuilds, merges, channel changes delete files
         await this.sendSite();
       }
     } finally {
@@ -212,12 +215,16 @@ export class Publisher {
 
   /** Sends the site (PUBLISH_TARGET); on failure, tries again in 30 s or after the next job. */
   async sendSite() {
+    const st = this.syncState;
+    const started = Date.now();
+    const full = st.first || st.full || started - st.fullAt > 3_600_000;
     try {
-      const ms = await this.sync({ checksum: this.syncState.first });
-      this.syncState = { pending: false, first: false, retryAt: 0 };
-      console.log(`site sent in ${ms} ms`);
+      // 2 s of margin: a file written just before the last send started is sent again, never missed
+      const r = await this.sync({ full, checksum: st.first, since: st.sentFrom - 2000 });
+      this.syncState = { pending: false, first: false, full: false, retryAt: 0, sentFrom: started, fullAt: full ? started : st.fullAt };
+      console.log(`site sent in ${r.ms} ms (${r.mode}${r.files === null ? "" : `, ${r.files} files`})`);
     } catch (err) {
-      this.syncState.retryAt = Date.now() + 30_000;
+      Object.assign(st, { full: true, retryAt: Date.now() + 30_000 });
       console.error(`site not sent, retrying in 30 s: ${err.message}`);
     }
   }
