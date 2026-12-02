@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="126" viewBox="0 0 860 126" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif"><defs>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/></marker>
+<marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+<style>.t{font-size:15px;fill:#222}.s{font-size:13px;fill:#555}.m{font-family:SFMono-Regular,Menlo,Consolas,monospace}</style></defs><rect width="860" height="126" fill="#fff"/><text x="194" y="32" text-anchor="end" class="t" font-weight="600">diesel</text>
+<text x="194" y="50" text-anchor="end" class="s">24.269 carros</text>
+<rect x="210" y="16" width="560" height="34" rx="4" fill="#f3f4f6" stroke="#d1d5db"/>
+<rect x="222.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="232.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="242.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="244.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="252.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="256.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="260.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="262.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="266.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="268.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="282.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="296.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="298.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="300.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="306.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="324.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="328.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="334.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="342.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="344.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="346.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="350.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="366.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="374.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="378.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="396.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="398.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="400.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="406.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="408.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="416.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="426.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="430.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="436.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="446.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="450.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="476.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="490.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="530.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="570.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="584.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="602.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="604.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="610.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="616.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="620.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="622.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="624.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="628.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="630.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="632.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="642.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="646.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="654.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="660.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="664.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="684.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="700.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="702.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="708.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="718.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="750.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<rect x="762.0" y="19" width="1.6" height="28" fill="#2563eb" fill-opacity="0.85"/>
+<text x="782" y="38" class="t" font-weight="600">12,5 KB</text>
+<text x="194" y="92" text-anchor="end" class="t" font-weight="600">Porsche 911 cupê</text>
+<text x="194" y="110" text-anchor="end" class="s">45 carros</text>
+<rect x="210" y="76" width="560" height="34" rx="4" fill="#f3f4f6" stroke="#d1d5db"/>
+<rect x="344.9" y="79" width="2.2" height="28" fill="#ea580c"/>
+<rect x="513.3" y="79" width="2.2" height="28" fill="#ea580c"/>
+<rect x="417.5" y="79" width="2.2" height="28" fill="#ea580c"/>
+<rect x="546.2" y="79" width="2.2" height="28" fill="#ea580c"/>
+<rect x="558.1" y="79" width="2.2" height="28" fill="#ea580c"/>
+<rect x="250.0" y="79" width="2.2" height="28" fill="#ea580c"/>
+<rect x="221.2" y="79" width="2.2" height="28" fill="#ea580c"/>
+<rect x="674.6" y="79" width="2.2" height="28" fill="#ea580c"/>
+<rect x="356.6" y="79" width="2.2" height="28" fill="#ea580c"/>
+<text x="782" y="98" class="t" font-weight="600">12,5 KB</text></svg>

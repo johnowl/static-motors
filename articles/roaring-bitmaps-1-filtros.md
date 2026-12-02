@@ -40,13 +40,17 @@ A vantagem é que operações de conjunto viram operações de bits:
 - **diferença** (todos **menos** os vendidos) é um `AND NOT`;
 - **contar** quantos elementos o conjunto tem é contar bits ligados (o famoso `popcount`).
 
-Um processador faz `AND` em 32 ou 64 bits de uma vez, então intersectar dois conjuntos de 100.000 elementos custa algo como 3.000 operações.
+Veja um exemplo com 16 carros. Cada linha é um bitmap: um bit por carro, 1 se o carro está no conjunto e 0 se não está.
 
-O problema é o espaço. Um bitmap simples de 100.000 bits ocupa 12,5 KB, não importa se o conjunto tem 100.000 carros ou só 45 (os Porsche 911 cupê, por exemplo). Com centenas de valores de facetas, a maior parte deles com poucos carros, isso desperdiça muito espaço e muita banda.
+![Três linhas de 16 bits, uma coluna por carro, de 0 a 15. A linha diesel tem bits ligados nos carros 0, 2, 3, 6, 8, 11, 12 e 14. A linha BMW tem bits ligados nos carros 2, 4, 6, 9, 11 e 15. A linha diesel AND BMW, resultado do AND bit a bit, tem bits ligados só nos carros 2, 6 e 11.](img/bitmap-and.png)
 
-Veja um exemplo com 16 carros e, embaixo, o problema do tamanho com o catálogo inteiro:
+O resultado de "diesel **e** BMW" são os carros 2, 6 e 11, e contar os bits ligados dá o total: 3. Um processador faz `AND` em 32 ou 64 bits de uma vez, então intersectar dois conjuntos de 100.000 elementos custa algo como 3.000 operações.
 
-![Bitmaps de 16 carros: diesel, BMW e o AND entre eles, que resulta nos carros 2, 6 e 11; embaixo, os bitmaps de diesel e de Porsche 911 cupê ocupam os mesmos 12,5 KB](img/bitmap-basico.png)
+O problema é o espaço. Um bitmap simples de 100.000 bits ocupa 12,5 KB, não importa se o conjunto tem 24.269 carros (os carros a diesel) ou só 45 (os Porsche 911 cupê):
+
+![Duas barras do mesmo comprimento, cada uma representando um bitmap de 100.000 bits. A barra diesel, com 24.269 carros, tem muitos traços espalhados. A barra Porsche 911 cupê, com 45 carros, tem só alguns traços. As duas ocupam 12,5 KB.](img/bitmap-tamanho.png)
+
+No bitmap do Porsche, 99,96% dos bits são zero. Com centenas de valores de facetas, a maior parte deles com poucos carros, isso desperdiça muito espaço e muita banda.
 
 O que é um Roaring bitmap
 -------------------------
@@ -59,6 +63,12 @@ A ideia é simples:
 - os 16 bits de cima escolhem um **container** (um pedaço de até 65.536 ids);
 - os 16 bits de baixo são guardados dentro do container.
 
+Veja o carro de id 70.000 escrito em 32 bits:
+
+![O número 70.000 escrito em 32 bits. Os 16 bits da esquerda, destacados em azul, valem 1 e são a chave. Os 16 bits da direita, destacados em laranja, valem 4.464 e são o valor.](img/roaring-id.png)
+
+Os 16 bits de cima valem 1 e os de baixo valem 4.464, porque 70.000 = 1 × 65.536 + 4.464. Cada container cobre 65.536 ids seguidos: o container 0 vai de 0 a 65.535, o container 1 vai de 65.536 a 131.071, e assim por diante.
+
 Cada container tem uma de duas formas:
 
 - **ArrayContainer**: um array ordenado de valores de 16 bits, 2 bytes por id. Bom para conjuntos esparsos;
@@ -66,9 +76,11 @@ Cada container tem uma de duas formas:
 
 O ponto de troca é 4.096 elementos, porque 4.096 × 2 bytes = 8 KB, exatamente o tamanho do bitmap. Abaixo disso o array é menor, acima disso o bitmap é menor.
 
-Veja o caminho do carro de id 70.000. Os 16 bits de cima valem 1, então ele está no container 1; os 16 bits de baixo valem 4.464, então é o bit 4.464 desse container que diz se o carro está no conjunto:
+Veja um Roaring bitmap com três containers:
 
-![Um Roaring bitmap: o id 70.000 é dividido em chave 1 e valor 4.464; o container 1 é um bitmap de 65.536 bits, e o container 0, com poucos ids, é um array ordenado](img/roaring-containers.png)
+![À esquerda, a lista de chaves 0, 1 e 5, cada uma com uma seta para o seu container. O container 0 é um array com 45 ids, como 12, 845, 3071 e 65501, ocupando 90 bytes. O container 1 é um bitmap de 30.000 ids e 8 KB, desenhado como uma grade de quadrados azuis e cinzas, com o bit 4.464 destacado em laranja. O container 5 é outro array.](img/roaring-containers.png)
+
+O container 0 tem só 45 ids, então guarda um array ordenado: 90 bytes. O container 1 tem 30.000 ids, então guarda um bitmap de 8 KB. Para saber se o carro 70.000 está no conjunto, a chave 1 leva ao container 1, e basta olhar o bit 4.464. As chaves ficam ordenadas, então achar o container é uma busca binária, e as chaves 2, 3 e 4, que não têm nenhum id, simplesmente não existem: não ocupam nada.
 
 A implementação que usamos é uma versão mínima, imutável, em JavaScript puro, com cerca de 700 linhas. O mesmo arquivo roda no Node (na hora de gerar o site) e no navegador (na hora de consultar). Veja o começo do arquivo `src/roaring.js`:
 
