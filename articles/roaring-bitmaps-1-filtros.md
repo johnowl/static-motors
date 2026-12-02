@@ -370,7 +370,11 @@ Roaring bitmaps funcionam melhor com ids pequenos e próximos (0, 1, 2...). Os i
 Conclusão
 ---------
 
-Como vimos, Roaring bitmaps transformam filtros e contagens de facetas em operações de conjunto baratas o bastante para rodar no navegador, em 1 ou 2 milissegundos por clique. A vantagem é não precisar de um servidor respondendo às buscas: não existe backend exposto à internet, e o site pode ser servido inteiro por uma CDN. A desvantagem é o download inicial do índice, que cresce com o catálogo, e o fato de que a lista de carros ainda depende da rede: sem os arquivos dos cards em cache perto do visitante, um clique custa o mesmo que em um site com backend.
+Como vimos, Roaring bitmaps transformam filtros e contagens de facetas em operações de conjunto baratas o bastante para rodar no navegador, em 1 ou 2 milissegundos por clique. A vantagem é não precisar de um servidor respondendo às buscas: não existe backend exposto à internet, e o site pode ser servido inteiro por uma CDN.
+
+Isso reduz muito a superfície de ataque. Sem API, não há endpoint para receber uma injeção de SQL, uma autenticação mal feita ou uma requisição pesada repetida milhares de vezes para derrubar o servidor. O que fica exposto são arquivos de leitura, entregues pela CDN, que já é feita para aguentar picos de acesso e ataques de negação de serviço. O servidor de origem só precisa receber as atualizações e pode ficar escondido atrás dela.
+
+A desvantagem é o download inicial do índice, que cresce com o catálogo, e o fato de que a lista de carros ainda depende da rede: sem os arquivos dos cards em cache perto do visitante, um clique custa o mesmo que em um site com backend.
 
 No próximo artigo vamos ver como a busca por texto usa os mesmos bitmaps, inclusive com correção de erros de digitação.
 
