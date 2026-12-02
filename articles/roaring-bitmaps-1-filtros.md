@@ -334,7 +334,7 @@ Roaring bitmaps funcionam melhor com ids pequenos e próximos (0, 1, 2...). Os i
 
 ### O tamanho do catálogo
 
-100.000 carros cabem bem. Para catálogos de milhões de itens (o AutoScout24 tem 2,2 milhões de anúncios), o índice passaria de 20 MB e precisaria ser dividido, por exemplo por país ou por marca, baixando só o pedaço necessário.
+100.000 carros cabem bem. Para catálogos de milhões de itens (o AutoScout24, um site europeu de venda de carros novos e usados disponível em vários países, tem 2,2 milhões de anúncios), o índice passaria de 20 MB e precisaria ser dividido, por exemplo por país ou por marca, baixando só o pedaço necessário.
 
 Conclusão
 ---------
