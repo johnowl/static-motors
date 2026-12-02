@@ -70,7 +70,7 @@ const pendingFor = (id) => db.prepare(`SELECT j.id, j.status, i.op, i.fields, i.
 const routes = [];
 const route = (method, pattern, handler) => routes.push({ method, pattern, handler });
 
-route("GET", /^\/api\/config$/, () => ({ siteUrl: publisher.siteUrl }));
+route("GET", /^\/api\/config$/, () => ({ siteUrl: publisher.siteUrl, pages: publisher.manifest.pages !== false }));
 route("GET", /^\/api\/form$/, () => ({ groups: form() }));
 
 route("GET", /^\/api\/cars$/, (req, url) => {
@@ -146,7 +146,10 @@ route("GET", /^\/api\/jobs$/, () => {
   return {
     jobs, counts, now, staleSince: getMeta(db, "index_stale_since"), quietMs: publisher.quietMs, maxWaitMs: publisher.maxWaitMs,
     control: publisher.control.state(),
-    segments: { deltaCars: publisher.manifest.delta?.count ?? 0, tombstones: publisher.manifest.deleted?.count ?? 0, base: publisher.manifest.count },
+    segments: {
+      deltaCars: publisher.manifest.delta?.count ?? 0, tombstones: publisher.manifest.deleted?.count ?? 0, base: publisher.manifest.count,
+      mergeAt: publisher.autoMerge ? publisher.control.mergeAt : null, mergeCeiling: publisher.control.mergeCeiling,
+    },
   };
 });
 

@@ -6,9 +6,12 @@ const num = new Intl.NumberFormat("en");
 const eur = new Intl.NumberFormat("en", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 // the public site (SITE_URL on the server); the local preview until the panel says otherwise
 let SITE = "http://localhost:4173/";
+let PAGES = true; // a build with --pages none has no car/<id>.html
 api("config").then((c) => {
   SITE = c.siteUrl.replace(/\/?$/, "/");
+  PAGES = c.pages;
   $("site-link").href = SITE;
+  if (current === "vehicles") loadCars();
 }).catch(() => {});
 
 async function api(path, options = {}) {
@@ -93,7 +96,7 @@ async function loadCars() {
     <td class="actions">
       <button class="small" data-edit="${r.id}">Edit</button>
       <button class="small" data-deps="${r.id}">Deps</button>
-      <a href="${SITE}car/${r.id}.html" target="_blank" rel="noopener">Page ↗</a>
+      ${PAGES ? `<a href="${SITE}car/${r.id}.html" target="_blank" rel="noopener">Page ↗</a>` : ""}
     </td></tr>`).join("") || `<tr><td colspan="8" class="muted">No vehicles found.</td></tr>`;
   const from = total ? carPage * limit + 1 : 0;
   $("range").textContent = `${num.format(from)}–${num.format(Math.min(total, (carPage + 1) * limit))} of ${num.format(total)}`;
@@ -387,6 +390,10 @@ function updateChrome({ counts, staleSince, segments }) {
   $("seg-base").textContent = num.format(segments?.base ?? 0);
   $("seg-delta").textContent = num.format(segments?.deltaCars ?? 0);
   $("seg-tomb").textContent = num.format(segments?.tombstones ?? 0);
+  // the automatic merge counts distinct cars in the delta (editing one car ten times counts once)
+  if (segments?.mergeAt) {
+    $("seg-auto").textContent = `Merged automatically when the delta reaches ${num.format(segments.mergeAt)} cars (${num.format(segments.deltaCars ?? 0)} / ${num.format(segments.mergeAt)} now), at the next calm moment; at ${num.format(segments.mergeCeiling)} cars it merges right away, even during a burst.`;
+  }
   const pending = (counts.waiting ?? 0) + (counts.running ?? 0);
   $("pending-count").hidden = pending === 0;
   $("pending-count").textContent = pending;
