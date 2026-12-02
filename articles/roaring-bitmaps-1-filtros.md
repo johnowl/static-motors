@@ -308,6 +308,8 @@ Medimos o motor de consulta contra duas implementações com `Array.filter`, cal
 
 Um aviso honesto sobre essa tabela: a linha "sem filtros" é quase de graça para o bitmap porque as contagens já vêm prontas do build, então a comparação justa são as outras linhas, em que o Roaring é de 55 a 360 vezes mais rápido que a versão de uma passada. Uma versão em JavaScript muito otimizada, guardando cada campo em um `TypedArray` em vez de objetos, diminuiria essa diferença, mas não medimos isso. O que dá para afirmar é que, com objetos JavaScript comuns, 100.000 itens já ficam lentos demais para responder a cada clique.
 
+Outro aviso: essa tabela mede só o **cálculo** feito no navegador, ou seja, compara jeitos de filtrar dentro do navegador. Ela não diz quanto tempo a pessoa espera entre o clique e a lista nova na tela, porque isso ainda depende da rede. Vamos ver esse tempo mais adiante.
+
 E o que trafega pela rede para os filtros, medido no site publicado:
 
 | Arquivo | Quando é baixado | Tamanho na rede |
@@ -330,7 +332,28 @@ Depois do índice baixado, descobrir **quais** carros entram no resultado e calc
 
 Os cards ficam em arquivos com 16 carros cada, de cerca de 1 KB comprimido. Uma página com 24 carros espalhados pelo catálogo baixa uns 30 KB desses arquivos, em pedidos pequenos e paralelos, mais as fotos. Na primeira vez que a pessoa usa uma faixa de valores, a ordenação ou a busca, o arquivo daquele índice também é baixado.
 
-Para esconder essa espera, o site começa a baixar os cards antes do clique: quando a pessoa aperta o botão do mouse sobre um filtro, coloca o foco nele ou para o mouse em cima dele por 80 ms. E o que já foi baixado fica no cache do navegador. Então a conta certa é: o resultado e as contagens são locais, e a lista de carros custa, no máximo, uma ida e volta à rede, muitas vezes já adiantada.
+Para esconder essa espera, o site começa a baixar os cards antes do clique: quando a pessoa aperta o botão do mouse sobre um filtro, coloca o foco nele ou para o mouse em cima dele por 80 ms. E o que já foi baixado fica no cache do navegador.
+
+Medimos o tempo entre o clique em uma marca e os cards novos na tela, com o cache do navegador desligado e sem o download antecipado, a partir da Holanda, com o servidor no Brasil:
+
+| Clique em | Arquivos de cards | HTTP/2 | HTTP/1.1 |
+|---|---|---|---|
+| BMW | 28 (49 KB) | 574 ms | 712 ms |
+| Audi | 6 (11 KB) | 236 ms | 254 ms |
+| Toyota | 11 a 20 | 229 ms | 269 ms |
+| Kia | 15 a 16 | 242 ms | 264 ms |
+
+Para comparar, uma única requisição que vai até o servidor, o que um backend faria a cada clique, levou de 220 a 270 ms. Ou seja: no site de demonstração, hoje, um clique custa mais ou menos o mesmo que em um site com backend. Os 2 ms do cálculo somem dentro da ida e volta até o Brasil.
+
+Isso acontece porque os arquivos dos cards ainda não estão em cache na CDN, então cada um vai até o servidor. São arquivos estáticos, que uma CDN pode guardar perto do visitante, e aí a ida e volta cairia para a CDN mais próxima. Não medimos esse caso, porque essa configuração de cache ainda não foi feita no site.
+
+### A importância do HTTP/2
+
+Uma página de resultados pede de 6 a 28 arquivos pequenos de uma vez. No HTTP/1.1, o navegador abre no máximo 6 conexões por site, e os outros pedidos esperam na fila. No HTTP/2, todos vão juntos pela mesma conexão. Na tabela acima, com 28 arquivos, isso fez a diferença entre 574 e 712 ms; com poucos arquivos, a diferença quase não aparece. Por isso o tamanho dos arquivos de cards é um equilíbrio: arquivos com 1 carro só gerariam muitos pedidos, e arquivos grandes trariam carros que não estão na página. Com HTTP/2, 16 carros por arquivo funcionou bem.
+
+### Os dados do carro dentro da foto
+
+Uma ideia que consideramos: as fotos dos carros são sempre baixadas, então por que não colocar os dados do card dentro do arquivo da foto, nos metadados da imagem, e economizar os pedidos dos cards? Os problemas são que a foto é bem maior e chega depois, então o título e o preço só apareceriam quando a imagem terminasse de baixar; e uma tag `<img>` não deixa o JavaScript ler os bytes da imagem, então seria preciso baixar cada foto com `fetch` e montar a imagem na mão, perdendo o carregamento preguiçoso e as otimizações do navegador para imagens. Por isso, por enquanto, os dados ficaram em arquivos separados.
 
 ### A compressão que não estava acontecendo
 
@@ -347,7 +370,7 @@ Roaring bitmaps funcionam melhor com ids pequenos e próximos (0, 1, 2...). Os i
 Conclusão
 ---------
 
-Como vimos, Roaring bitmaps transformam filtros e contagens de facetas em operações de conjunto baratas o bastante para rodar no navegador, em 1 ou 2 milissegundos por clique. A vantagem é a velocidade de cada interação e não precisar de um servidor para responder às buscas. A desvantagem é o download inicial do índice, que cresce com o catálogo.
+Como vimos, Roaring bitmaps transformam filtros e contagens de facetas em operações de conjunto baratas o bastante para rodar no navegador, em 1 ou 2 milissegundos por clique. A vantagem é não precisar de um servidor respondendo às buscas: não existe backend exposto à internet, e o site pode ser servido inteiro por uma CDN. A desvantagem é o download inicial do índice, que cresce com o catálogo, e o fato de que a lista de carros ainda depende da rede: sem os arquivos dos cards em cache perto do visitante, um clique custa o mesmo que em um site com backend.
 
 No próximo artigo vamos ver como a busca por texto usa os mesmos bitmaps, inclusive com correção de erros de digitação.
 

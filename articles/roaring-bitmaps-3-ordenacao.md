@@ -126,7 +126,8 @@ Pensando em um backend bem feito, como Elasticsearch ou Postgres com índices, a
 | | Estático + Roaring bitmaps | Backend por requisição |
 |---|---|---|
 | Primeira visita | mais pesada: ~1,2 MB de índice | leve: só o HTML e a primeira página |
-| Cada clique em um filtro | resultado e contagens em 1 a 2 ms, sem rede; os dados dos cards em uma ida e volta à CDN (~30 KB), muitas vezes adiantada | uma ida e volta à API + a consulta (de 50 a 300 ms) |
+| Cada clique em um filtro | resultado e contagens em 1 a 2 ms; os cards em uma ida e volta (medido: 230 a 570 ms com os cards vindo do servidor no Brasil; menos com cache na CDN) | uma ida e volta à API + a consulta (medido: 220 a 270 ms até o mesmo servidor) |
+| Backend exposto à internet | não: só arquivos estáticos | sim: a API e o banco atrás dela |
 | Servidor | arquivos estáticos, cache em CDN | servidores que crescem com o tráfego |
 | Custo com pico de acessos | quase nenhum (CDN) | proporcional ao tráfego |
 | Funciona offline | em parte: filtros e contagens sim, cards só dos que já foram baixados | não |
@@ -138,7 +139,9 @@ Pensando em um backend bem feito, como Elasticsearch ou Postgres com índices, a
 | Mudança de layout | rebuild e reenvio das páginas | deploy da aplicação |
 | SEO | páginas estáticas, ótimo | ótimo com renderização no servidor |
 
-Um número real dessa comparação: o site de demonstração está em um servidor no Brasil, e daqui da Holanda cada ida e volta leva 214 ms. Com um backend respondendo cada clique, esse seria o tempo mínimo de cada filtro. Com os bitmaps no navegador, o resultado e as contagens aparecem em 2 ms, não importa onde está o servidor. A lista de carros ainda precisa dos dados dos cards, mas eles são arquivos estáticos: uma CDN pode guardá-los perto do visitante, e o site começa a baixá-los antes mesmo do clique. Um aviso honesto: no site de demonstração esses arquivos ainda não estão em cache na CDN, então hoje eles também vêm do Brasil.
+Um número real dessa comparação: o site de demonstração está em um servidor no Brasil, e daqui da Holanda cada ida e volta leva cerca de 214 ms. Medindo de ponta a ponta, um clique em um filtro levou de 230 a 570 ms até os cards novos aparecerem, e uma requisição única até o servidor, como faria um backend, levou de 220 a 270 ms. Ou seja, hoje a latência de um clique é praticamente a mesma nos dois modelos: o cálculo local de 2 ms some dentro da ida e volta para buscar os cards. Isso pode melhorar com os arquivos dos cards em cache na CDN, perto do visitante, mas no site de demonstração isso ainda não foi configurado, então não medimos.
+
+Se a latência empata, a vantagem que sobra é outra, e talvez a mais importante: não existe backend exposto à internet. Não há API para atacar, banco de dados para invadir, nem servidor que cai em um pico de acessos. O site é um conjunto de arquivos.
 
 Em resumo, a abordagem estática ganha quando o catálogo é público, de tamanho médio, muito filtrado e com picos de acesso. O backend ganha quando os dados são privados ou personalizados, quando o catálogo é enorme, quando a busca precisa de relevância sofisticada ou quando cada mudança precisa aparecer na hora.
 
@@ -147,6 +150,6 @@ Conclusão
 
 Como vimos, ordenar com bitmaps exige uma estrutura a mais, a permutação, e atualizar sem gerar tudo de novo exige segmentos, como os do Lucene: uma base imutável, um delta pequeno e tombstones, combinados no navegador. A vantagem é que o site continua estático, barato de servir e rápido em cada clique, mesmo recebendo mudanças o tempo todo. A desvantagem é a complexidade do publicador e o custo de mudanças que afetam todas as páginas.
 
-Nesta série vimos que filtros, busca e ordenação de um catálogo de 100.000 itens cabem no navegador, e quando essa troca vale a pena em relação a um backend.
+Nesta série vimos que filtros, busca e ordenação de um catálogo de 100.000 itens cabem no navegador, e quando essa troca vale a pena em relação a um backend. No próximo artigo vamos ver em detalhes o processo de atualização cirúrgica: como cada mudança no catálogo vira apenas os arquivos que precisam mudar.
 
 Caso tenha dúvidas ou sugestões, utilize a caixa de comentários abaixo ou entre em contato pelo twitter em @john_owl
