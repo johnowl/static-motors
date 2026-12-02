@@ -355,6 +355,22 @@ Uma página de resultados pede de 6 a 28 arquivos pequenos de uma vez. No HTTP/1
 
 Uma ideia que consideramos: as fotos dos carros são sempre baixadas, então por que não colocar os dados do card dentro do arquivo da foto, nos metadados da imagem, e economizar os pedidos dos cards? Os problemas são que a foto é bem maior e chega depois, então o título e o preço só apareceriam quando a imagem terminasse de baixar; e uma tag `<img>` não deixa o JavaScript ler os bytes da imagem, então seria preciso baixar cada foto com `fetch` e montar a imagem na mão, perdendo o carregamento preguiçoso e as otimizações do navegador para imagens. Por isso, por enquanto, os dados ficaram em arquivos separados.
 
+### Por que não um backend que devolve os cards em uma requisição?
+
+Seria mais simples: um endpoint como `/cards?ids=…` devolveria os 24 cards da página em uma resposta só. Não fizemos isso por escolha, não por limitação, e são três motivos.
+
+O primeiro é que o objetivo é justamente não ter backend. Um endpoint que monta respostas sob demanda é uma API exposta à internet, com consultas, validação de parâmetros, alguém tentando pedir 10.000 ids de uma vez, deploy, monitoramento e escala.
+
+O segundo é o cache. Cada combinação de filtros gera uma lista de ids diferente, então quase toda chamada a esse endpoint chegaria ao servidor. Já os arquivos de 16 cards são sempre os mesmos: depois que a CDN guarda um, ele serve para qualquer busca que precise daqueles carros.
+
+O terceiro é que o custo dos vários arquivos é menor do que parece. Com HTTP/2, os pedidos vão juntos pela mesma conexão. Na medição, o clique em Audi, com 6 arquivos, levou 236 ms, o mesmo que uma requisição única até o servidor. O clique em BMW, com 28 arquivos, levou 574 ms. O que pesa é que, sem cache na CDN, cada arquivo ainda vai até o Brasil. Com os arquivos guardados perto do visitante, cada ida e volta seria de algumas dezenas de milissegundos em vez de 214, mas esse caso ainda não medimos.
+
+Se mesmo com o cache os vários arquivos continuarem pesando, existem meios-termos sem backend:
+
+- **páginas prontas para os cliques mais comuns**: um arquivo estático com os primeiros 24 cards de cada valor de faceta ("BMW", "diesel"...), na ordem padrão. Um clique simples vira um arquivo só, em cache na CDN, e as combinações de vários filtros continuam usando os arquivos de 16;
+- **uma função na borda da CDN**, como um Cloudflare Worker, que junta os arquivos de cards já em cache e devolve um só. É um backend, mas pequeno, sem banco de dados e rodando na própria CDN;
+- **mais dados no índice**: levar título e preço junto com os bitmaps evitaria os pedidos de cards, ao custo de um download inicial maior.
+
 ### A compressão que não estava acontecendo
 
 Ao medir para este artigo, descobri que os arquivos `.bin` estavam sendo servidos **sem compressão**. O Caddy e o Cloudflare só comprimem por padrão tipos de texto, e os índices saem como `application/octet-stream`. Ligando a compressão para eles, o `core.bin` caiu de 1,66 MB para 1,19 MB. Vale conferir isso no seu servidor: é um ganho de graça.
