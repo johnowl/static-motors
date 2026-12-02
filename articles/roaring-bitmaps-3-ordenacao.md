@@ -126,10 +126,10 @@ Pensando em um backend bem feito, como Elasticsearch ou Postgres com índices, a
 | | Estático + Roaring bitmaps | Backend por requisição |
 |---|---|---|
 | Primeira visita | mais pesada: ~1,2 MB de índice | leve: só o HTML e a primeira página |
-| Cada clique em um filtro | 1 a 2 ms, sem rede | uma ida e volta à API + a consulta (de 50 a 300 ms) |
+| Cada clique em um filtro | resultado e contagens em 1 a 2 ms, sem rede; os dados dos cards em uma ida e volta à CDN (~30 KB), muitas vezes adiantada | uma ida e volta à API + a consulta (de 50 a 300 ms) |
 | Servidor | arquivos estáticos, cache em CDN | servidores que crescem com o tráfego |
 | Custo com pico de acessos | quase nenhum (CDN) | proporcional ao tráfego |
-| Funciona offline | sim, depois do primeiro acesso | não |
+| Funciona offline | em parte: filtros e contagens sim, cards só dos que já foram baixados | não |
 | Privacidade das buscas | as buscas não saem do navegador | o servidor vê todas |
 | Tamanho do catálogo | confortável até centenas de milhares | milhões sem problema |
 | Atualização | segundos (delta) | imediata |
@@ -138,7 +138,7 @@ Pensando em um backend bem feito, como Elasticsearch ou Postgres com índices, a
 | Mudança de layout | rebuild e reenvio das páginas | deploy da aplicação |
 | SEO | páginas estáticas, ótimo | ótimo com renderização no servidor |
 
-Um número real dessa comparação: o site de demonstração está em um servidor no Brasil, e daqui da Holanda cada ida e volta leva 214 ms. Com um backend respondendo cada clique, esse seria o tempo mínimo de cada filtro. Com os bitmaps no navegador, depois do primeiro carregamento, o filtro responde em 2 ms, não importa onde está o servidor.
+Um número real dessa comparação: o site de demonstração está em um servidor no Brasil, e daqui da Holanda cada ida e volta leva 214 ms. Com um backend respondendo cada clique, esse seria o tempo mínimo de cada filtro. Com os bitmaps no navegador, o resultado e as contagens aparecem em 2 ms, não importa onde está o servidor. A lista de carros ainda precisa dos dados dos cards, mas eles são arquivos estáticos: uma CDN pode guardá-los perto do visitante, e o site começa a baixá-los antes mesmo do clique. Um aviso honesto: no site de demonstração esses arquivos ainda não estão em cache na CDN, então hoje eles também vêm do Brasil.
 
 Em resumo, a abordagem estática ganha quando o catálogo é público, de tamanho médio, muito filtrado e com picos de acesso. O backend ganha quando os dados são privados ou personalizados, quando o catálogo é enorme, quando a busca precisa de relevância sofisticada ou quando cada mudança precisa aparecer na hora.
 

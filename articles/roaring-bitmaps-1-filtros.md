@@ -322,7 +322,15 @@ Os desafios
 
 ### O download inicial
 
-Esse é o preço principal. Antes do primeiro filtro, o navegador precisa de 1,2 MB de índice. Em uma conexão 4G isso leva de 1 a 2 segundos. Depois de baixado, porém, cada clique custa 1 a 2 ms e nenhuma requisição. Para diminuir o impacto, a página inicial é HTML pronto, com os primeiros resultados já renderizados, e o índice é baixado em paralelo.
+Esse é o preço principal. Antes do primeiro filtro, o navegador precisa de 1,2 MB de índice. Em uma conexão 4G isso leva de 1 a 2 segundos. Para diminuir o impacto, a página inicial é HTML pronto, com os primeiros resultados já renderizados, e o índice é baixado em paralelo.
+
+### O que ainda vai pela rede a cada clique
+
+Depois do índice baixado, descobrir **quais** carros entram no resultado e calcular as contagens das facetas leva 1 a 2 ms, sem nenhuma requisição. Mas para **mostrar** os carros a página ainda precisa dos dados de cada card (título, preço, foto), e esses dados não estão no índice.
+
+Os cards ficam em arquivos com 16 carros cada, de cerca de 1 KB comprimido. Uma página com 24 carros espalhados pelo catálogo baixa uns 30 KB desses arquivos, em pedidos pequenos e paralelos, mais as fotos. Na primeira vez que a pessoa usa uma faixa de valores, a ordenação ou a busca, o arquivo daquele índice também é baixado.
+
+Para esconder essa espera, o site começa a baixar os cards antes do clique: quando a pessoa aperta o botão do mouse sobre um filtro, coloca o foco nele ou para o mouse em cima dele por 80 ms. E o que já foi baixado fica no cache do navegador. Então a conta certa é: o resultado e as contagens são locais, e a lista de carros custa, no máximo, uma ida e volta à rede, muitas vezes já adiantada.
 
 ### A compressão que não estava acontecendo
 
