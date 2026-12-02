@@ -62,6 +62,10 @@ Cada container tem uma de duas formas:
 
 O ponto de troca é 4.096 elementos, porque 4.096 × 2 bytes = 8 KB, exatamente o tamanho do bitmap. Abaixo disso o array é menor, acima disso o bitmap é menor.
 
+Veja o caminho do carro de id 70.000. Os 16 bits de cima valem 1, então ele está no container 1; os 16 bits de baixo valem 4.464, então é o bit 4.464 desse container que diz se o carro está no conjunto:
+
+![Um Roaring bitmap: o id 70.000 é dividido em chave 1 e valor 4.464; o container 1 é um bitmap de 65.536 bits, e o container 0, com poucos ids, é um array ordenado](img/roaring-containers.png)
+
 A implementação que usamos é uma versão mínima, imutável, em JavaScript puro, com cerca de 700 linhas. O mesmo arquivo roda no Node (na hora de gerar o site) e no navegador (na hora de consultar). Veja o começo do arquivo `src/roaring.js`:
 
 ```js
