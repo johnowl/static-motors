@@ -116,6 +116,53 @@ class ArrayContainer {
 }
 ```
 
+### Procurando o carro 70.000
+
+Vamos ver, passo a passo, o que acontece quando perguntamos se o carro 70.000 está em um conjunto, por exemplo o dos carros a diesel, usando o mesmo Roaring bitmap do desenho anterior. Veja o método `has()` do `RoaringBitmap`:
+
+```js
+has(x) {
+  const key = x >>> 16;
+  const keys = this.keys;
+  let lo = 0;
+  let hi = keys.length - 1;
+  while (lo <= hi) {
+    const m = (lo + hi) >>> 1;
+    const k = keys[m];
+    if (k < key) lo = m + 1;
+    else if (k > key) hi = m - 1;
+    else return this.containers[m].has(x & 0xffff);
+  }
+  return false;
+}
+```
+
+**1. Separar a chave e o valor.** Não é preciso dividir nada: duas operações de bits resolvem. `x >>> 16` desloca os bits 16 posições para a direita. Os 16 bits de baixo caem fora, os de cima ocupam o lugar deles, e o resultado é a chave: 1. `x & 0xffff` faz um `AND` com uma máscara que tem 16 zeros em cima e 16 uns embaixo. Os bits de cima são zerados, os de baixo continuam iguais, e o resultado é o valor: 4.464.
+
+![Quatro linhas de 32 bits. A primeira é o número 70.000, com a metade de cima em azul e a de baixo em laranja. A segunda é 70.000 deslocado 16 bits para a direita: a metade de cima foi para a direita e o resultado, 1, é a chave. A terceira é a máscara 0xFFFF, com 16 zeros e 16 uns. A quarta é o resultado do AND com a máscara: só a metade de baixo sobra, e ela vale 4.464, o valor.](img/busca-1-chave.png)
+
+**2. Achar a chave.** As chaves dos containers ficam em uma lista ordenada, então achar a chave 1 é uma busca binária: olhamos o meio da lista; se o valor do meio for maior que o procurado, a resposta só pode estar na metade da esquerda; se for menor, na da direita. No nosso catálogo de 100.000 carros só existem as chaves 0 e 1, então essa busca acaba no primeiro passo. Para ver a busca funcionando, imagine um catálogo maior, com as chaves 0, 1, 5, 7, 12, 20 e 31:
+
+![Duas linhas com as chaves 0, 1, 5, 7, 12, 20 e 31, nas posições 0 a 6. No passo 1, lo está na posição 0, hi na 6 e m na 3, que tem a chave 7, destacada em amarelo. No passo 2, as posições de 3 a 6 ficaram cinzas, lo está na 0, hi na 2 e m na 1, que tem a chave 1, destacada em verde.](img/busca-2-chaves.png)
+
+No passo 1, o meio é a posição 3, com a chave 7. Como 7 é maior que 1, a chave procurada só pode estar à esquerda, e `hi` passa a ser 2. No passo 2, o meio é a posição 1, com a chave 1: achou. Com 7 chaves foram 2 passos; com 1.000 chaves seriam no máximo 10.
+
+**3. Olhar dentro do container.** O container da chave 1 tem 30.000 ids, então é um bitmap. Os 65.536 bits ficam guardados em um `Uint32Array` de 2.048 números de 32 bits, que chamamos de palavras. Para achar o bit 4.464, dividimos o número em duas partes de novo: `4.464 >>> 5` (dividir por 32) dá a palavra, 139, e `4.464 & 31` (o resto da divisão por 32) dá a posição do bit dentro dela, 16. Veja o `has()` do `BitmapContainer`:
+
+```js
+has(v) {
+  return ((this.words[v >>> 5] >>> (v & 31)) & 1) === 1;
+}
+```
+
+![Uma fileira de palavras numeradas de 132 a 146, com a palavra 139 destacada em azul. Abaixo, a palavra 139 ampliada em seus 32 bits, numerados de 31 a 0 da esquerda para a direita. O bit 16 está destacado em laranja e vale 1.](img/busca-3-bit.png)
+
+O bit 16 da palavra 139 vale 1, então o carro 70.000 está no conjunto. Se o container fosse um array, o passo 3 seria outra busca binária, agora pelo número 4.464 dentro da lista ordenada do container.
+
+Repare que em nenhum momento o conjunto é percorrido: são algumas comparações e operações de bits, não importa se o conjunto tem 45 ou 30.000 carros.
+
+### Combinando conjuntos
+
 A interseção de dois Roaring bitmaps percorre as duas listas de containers como um merge de listas ordenadas. Só os containers com a mesma chave são combinados, e cada par usa o algoritmo mais rápido para as suas formas (array com array, array com bitmap ou bitmap com bitmap):
 
 ```js
