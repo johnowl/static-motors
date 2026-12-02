@@ -1,4 +1,5 @@
-// Compares the Roaring engine with a naive Array.filter over the same records.
+// Compares the Roaring engine with a naive Array.filter (re-filtering per facet)
+// and with a single pass over the same records.
 // Both compute the same thing: total, facet counts for every facet, and a
 // sorted first page.
 //
@@ -92,6 +93,56 @@ function naiveQuery(q) {
   return { total: result.length, page };
 }
 
+// --------------------------------------------- single-pass implementation
+// The fair baseline: one pass over the records. Each active filter group is a
+// predicate; a record failing no group is in the result and counts for every
+// facet, a record failing exactly one group still counts for that group's own
+// facet (counts ignore their own facet's filter).
+
+function predicates(q) {
+  const out = [];
+  for (const f of manifest.facets) {
+    if (f.parent) continue;
+    const sel = (q.terms ?? {})[f.field] ?? [];
+    const childSel = f.child ? (q.terms ?? {})[f.child] ?? [] : [];
+    if (!sel.length && !childSel.length) continue;
+    out.push({ group: f.field, test: (d) => matches(d, { terms: { [f.field]: sel, ...(f.child ? { [f.child]: childSel } : {}) } }) });
+  }
+  for (const flag of q.flags ?? []) out.push({ group: `flag:${flag}`, test: (d) => matches(d, { flags: [flag] }) });
+  for (const [field, range] of Object.entries(q.ranges ?? {})) out.push({ group: `range:${field}`, test: (d) => matches(d, { ranges: { [field]: range } }) });
+  return out;
+}
+
+function onePassQuery(q) {
+  const preds = predicates(q);
+  const result = [];
+  const counts = new Map(manifest.facets.map((f) => [f.field, new Map()]));
+  const flagCounts = new Map(manifest.flags.map((f) => [f.field, 0]));
+  const add = (f, d) => {
+    const c = counts.get(f.field);
+    for (const k of facetKeys(d, f)) c.set(k, (c.get(k) ?? 0) + 1);
+  };
+  for (const d of docs) {
+    let failed = null;
+    let failures = 0;
+    for (const p of preds) if (!p.test(d) && ++failures === 1) failed = p.group;
+    if (failures > 1) continue;
+    if (failures === 0) result.push(d);
+    for (const f of manifest.facets) {
+      const group = f.parent ?? f.field;
+      if (failures === 0 || (f.op !== "and" && group === failed)) add(f, d);
+    }
+    for (const flag of manifest.flags) {
+      if ((failures === 0 || failed === `flag:${flag.field}`) && matches(d, { flags: [flag.field] })) flagCounts.set(flag.field, flagCounts.get(flag.field) + 1);
+    }
+  }
+  const sort = manifest.sorts.find((s) => s.key === q.sort);
+  const page = sort?.field
+    ? [...result].sort((a, b) => (a[sort.field] < b[sort.field] ? -1 : 1) * (sort.dir === "desc" ? -1 : 1)).slice(0, 24)
+    : result.slice(0, 24);
+  return { total: result.length, page };
+}
+
 // ------------------------------------------------------------------- timing
 
 function time(fn, runs) {
@@ -108,16 +159,18 @@ function time(fn, runs) {
 
 const fmt = (x) => (x < 10 ? x.toFixed(2) : x.toFixed(0)).padStart(7) + " ms";
 console.log(`\n${manifest.count.toLocaleString("en")} cars · ${manifest.facets.length} facets + ${manifest.flags.length} flags · total + all facet counts + sorted page\n`);
-console.log("query".padEnd(52) + "results".padStart(8) + "  roaring p50/p95".padStart(22) + "  Array.filter p50".padStart(19) + "  speed-up".padStart(10));
+console.log("query".padEnd(52) + "results".padStart(8) + "  roaring p50/p95".padStart(22) + "  naive p50".padStart(12) + "  one pass p50".padStart(15) + "  vs one pass".padStart(13));
 for (const [name, q] of Object.entries(QUERIES)) {
   const r = engine.query(q);
   const n = naiveQuery(q);
-  if (r.total !== n.total) throw new Error(`mismatch on ${name}: ${r.total} vs ${n.total}`);
+  const o = onePassQuery(q);
+  if (r.total !== n.total || r.total !== o.total) throw new Error(`mismatch on ${name}: ${r.total} vs ${n.total} vs ${o.total}`);
   const a = time(() => engine.query(q), 50);
   const b = time(() => naiveQuery(q), 5);
+  const c = time(() => onePassQuery(q), 9);
   console.log(
     name.padEnd(52) + r.total.toLocaleString("en").padStart(8) +
-    `${fmt(a.median)} /${fmt(a.p95)}` + fmt(b.median).padStart(19) + `${Math.round(b.median / a.median)}×`.padStart(10),
+    `${fmt(a.median)} /${fmt(a.p95)}` + fmt(b.median).padStart(12) + fmt(c.median).padStart(15) + `${Math.round(c.median / a.median)}×`.padStart(13),
   );
 }
 console.log("");
