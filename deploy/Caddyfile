@@ -8,7 +8,18 @@
 }
 
 :80 {
-	encode zstd gzip
+	# the default list plus the binary index files (bitmaps, columns,
+	# permutations): they shrink 30–45% and are most of a first visit
+	encode zstd gzip {
+		match {
+			header Content-Type text/*
+			header Content-Type application/json*
+			header Content-Type application/javascript*
+			header Content-Type application/xml*
+			header Content-Type image/svg+xml*
+			header Content-Type application/octet-stream*
+		}
+	}
 
 	handle /healthz {
 		respond "ok" 200
