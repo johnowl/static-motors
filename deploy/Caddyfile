@@ -1,0 +1,36 @@
+# static-motors on the VPS (repository vps-piracicaba, sites/static-motors): the
+# built site, and /a/* passed to the analytics API (site-analytics:4320 on the
+# tunnel's network). Cloudflare is in front: TLS and cache are there.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:80 {
+	encode zstd gzip
+
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# first-party analytics: only what the SDK uses; the API's admin routes stay private
+	handle_path /a/* {
+		@sdk path /v1/events /v1/profile /v1/sdk.js
+		handle @sdk {
+			reverse_proxy site-analytics:4320
+		}
+		respond 404
+	}
+
+	handle {
+		root * /srv
+		# photos are per car and rarely change; pages and data files are not
+		# content-hashed, so they stay short (as on GitHub Pages)
+		@photos path /img/*
+		header @photos Cache-Control "public, max-age=86400"
+		header ?Cache-Control "public, max-age=300"
+		try_files {path} {path}.html {path}/index.html
+		file_server
+	}
+}

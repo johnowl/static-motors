@@ -1,0 +1,4 @@
+# the image takes only the built site and the Caddyfile (data/ alone is GBs)
+*
+!_site
+!deploy/Caddyfile
