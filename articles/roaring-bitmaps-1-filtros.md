@@ -69,7 +69,19 @@ Veja o carro de id 70.000 escrito em 32 bits:
 
 Os 16 bits de cima valem 1 e os de baixo valem 4.464, porque 70.000 = 1 × 65.536 + 4.464. Cada container cobre 65.536 ids seguidos: o container 0 vai de 0 a 65.535, o container 1 vai de 65.536 a 131.071, e assim por diante.
 
-Então o carro 70.000 fica no container 1, e dentro dele não se guarda o número 70.000, que precisaria de 32 bits, mas só a posição dele dentro da faixa, 4.464, que cabe em 16 bits. É como um endereço: a chave diz o bairro e o container guarda só o número da casa. Para recuperar o id, basta fazer a conta ao contrário: 1 × 65.536 + 4.464 = 70.000. Com isso, cada id ocupa 2 bytes em vez de 4.
+Então o carro 70.000 fica no container 1, e dentro dele não se guarda o número 70.000, que precisaria de 32 bits, mas só a posição dele dentro da faixa, 4.464, que cabe em 16 bits. É como um endereço: a chave diz o bairro e o container guarda só o número da casa. Para recuperar o id, basta fazer a conta ao contrário:
+
+```
+1 × 65.536 + 4.464 = 70.000
+```
+
+- **1** é a chave, o número do container;
+- **65.536** é quantos ids cabem em cada container (2¹⁶, todos os números possíveis com 16 bits);
+- **1 × 65.536 = 65.536** é onde a faixa do container 1 começa, o primeiro id dele;
+- **4.464** é o valor guardado: a distância do carro até o começo da faixa;
+- **70.000** é o id original: o começo da faixa mais a distância.
+
+O id completo precisaria de 32 bits (4 bytes). Dentro do container fica só o 4.464, que cabe em 16 bits (2 bytes), e a chave é guardada uma vez só por container, não uma vez por id. Com isso, cada id ocupa 2 bytes em vez de 4.
 
 Cada container tem uma de duas formas:
 
