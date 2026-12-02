@@ -4,7 +4,12 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const num = new Intl.NumberFormat("en");
 const eur = new Intl.NumberFormat("en", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
-const SITE = "http://localhost:4173/";
+// the public site (SITE_URL on the server); the local preview until the panel says otherwise
+let SITE = "http://localhost:4173/";
+api("config").then((c) => {
+  SITE = c.siteUrl.replace(/\/?$/, "/");
+  $("site-link").href = SITE;
+}).catch(() => {});
 
 async function api(path, options = {}) {
   const res = await fetch(`/api/${path}`, {
@@ -39,16 +44,31 @@ function toast(text) {
 
 // ------------------------------------------------------------------ tabs
 
+// Each view has its own address (#vehicles, #jobs, #deps, #deps/<car id>), so
+// the browser's back and forward buttons and links work.
 let current = "vehicles";
-function show(tab) {
+function show(tab, { car = null, push = true } = {}) {
+  if (!document.getElementById(`tab-${tab}`)) tab = "vehicles";
   current = tab;
   for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
   for (const s of document.querySelectorAll(".tab")) s.hidden = s.id !== `tab-${tab}`;
-  history.replaceState(null, "", `#${tab}`);
+  const hash = tab === "deps" && car ? `#deps/${car}` : `#${tab}`;
+  if (push && location.hash !== hash) history.pushState(null, "", hash);
   if (tab === "vehicles") loadCars();
   if (tab === "jobs") loadJobs();
-  if (tab === "deps") loadOverview();
+  if (tab === "deps") {
+    loadOverview();
+    if (car) {
+      $("deps-id").value = car;
+      loadTree(car);
+    }
+  }
 }
+function route() {
+  const [tab, car] = location.hash.slice(1).split("/");
+  show(tab || "vehicles", { car: Number(car) || null, push: false });
+}
+window.addEventListener("popstate", route);
 document.querySelector(".tabs").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tab]");
   if (b) show(b.dataset.tab);
@@ -103,11 +123,7 @@ $("cars").addEventListener("click", (e) => {
   const edit = e.target.closest("[data-edit]");
   if (edit) openEditor(Number(edit.dataset.edit));
   const deps = e.target.closest("[data-deps]");
-  if (deps) {
-    $("deps-id").value = deps.dataset.deps;
-    show("deps");
-    loadTree(Number(deps.dataset.deps));
-  }
+  if (deps) show("deps", { car: Number(deps.dataset.deps) });
 });
 
 // ---------------------------------------------------------------- editor
@@ -432,7 +448,7 @@ async function loadTree(id) {
 $("deps-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const id = Number($("deps-id").value);
-  if (id) loadTree(id);
+  if (id) show("deps", { car: id });
 });
 $("deps-tree").addEventListener("click", async (e) => {
   if (e.target.id !== "simulate") return;
@@ -444,4 +460,4 @@ $("deps-tree").addEventListener("click", async (e) => {
 
 // ------------------------------------------------------------------ boot
 
-show(location.hash.slice(1) || "vehicles");
+route();

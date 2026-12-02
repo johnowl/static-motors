@@ -70,6 +70,7 @@ const pendingFor = (id) => db.prepare(`SELECT j.id, j.status, i.op, i.fields, i.
 const routes = [];
 const route = (method, pattern, handler) => routes.push({ method, pattern, handler });
 
+route("GET", /^\/api\/config$/, () => ({ siteUrl: publisher.siteUrl }));
 route("GET", /^\/api\/form$/, () => ({ groups: form() }));
 
 route("GET", /^\/api\/cars$/, (req, url) => {
