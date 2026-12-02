@@ -17,7 +17,7 @@ O site de demonstração está em https://static-motors.johnowl.com.
 O que são facetas
 -----------------
 
-Faceta é o nome que se dá a cada característica pela qual dá para filtrar a lista, como marca, combustível ou tipo de carroceria. É aquele bloco de checkboxes na lateral de uma loja online, em que cada opção mostra entre parênteses quantos itens você vai encontrar se marcá-la: "Diesel (2.315)", "Gasolina (4.120)".
+Faceta é o nome que se dá a cada característica pela qual dá para filtrar a lista, como marca, combustível ou tipo de carroceria. É aquele bloco de checkboxes na lateral de uma loja online, em que cada opção mostra entre parênteses quantos itens você vai encontrar se marcá-la: "Gasolina (56.109)", "Diesel (24.269)".
 
 O catálogo de demonstração tem 18 facetas, 6 flags (sim ou não, como "sem acidentes") e 5 filtros por faixa (preço, ano, quilometragem, potência e autonomia). A cada clique, a página precisa responder:
 
@@ -43,6 +43,10 @@ A vantagem é que operações de conjunto viram operações de bits:
 Um processador faz `AND` em 32 ou 64 bits de uma vez, então intersectar dois conjuntos de 100.000 elementos custa algo como 3.000 operações.
 
 O problema é o espaço. Um bitmap simples de 100.000 bits ocupa 12,5 KB, não importa se o conjunto tem 100.000 carros ou só 45 (os Porsche 911 cupê, por exemplo). Com centenas de valores de facetas, a maior parte deles com poucos carros, isso desperdiça muito espaço e muita banda.
+
+Veja um exemplo com 16 carros e, embaixo, o problema do tamanho com o catálogo inteiro:
+
+![Bitmaps de 16 carros: diesel, BMW e o AND entre eles, que resulta nos carros 2, 6 e 11; embaixo, os bitmaps de diesel e de Porsche 911 cupê ocupam os mesmos 12,5 KB](img/bitmap-basico.png)
 
 O que é um Roaring bitmap
 -------------------------
