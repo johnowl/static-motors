@@ -244,9 +244,16 @@ export class Publisher {
       const r = await this.sync({ full, checksum: st.first, files });
       this.syncState = { pending: false, first: false, full: false, retryAt: 0, sentFrom: started, fullAt: full ? started : st.fullAt };
       console.log(`site sent in ${r.ms} ms (${r.mode}${r.files === null ? "" : `, ${r.files} files`})`);
+      sendOps({ metrics: [{ name: "publish_sync_ms", labels: { mode: r.mode }, value: r.ms, ts: Date.now() }], logs: [] }).catch(() => {});
     } catch (err) {
       Object.assign(st, { full: true, retryAt: Date.now() + 30_000 });
       console.error(`site not sent, retrying in 30 s: ${err.message}`);
+      // an ERROR in ops.logs: the "publisher failed" alert reads it
+      const ts = Date.now();
+      sendOps({
+        metrics: [{ name: "publish_sync_failures", labels: { mode: full ? "full" : "incremental" }, value: 1, ts }],
+        logs: [{ level: "ERROR", message: "site not sent", target: "publisher", fields: { error: String(err.message).slice(0, 500), mode: full ? "full" : "incremental" }, trace_id: "", ts }],
+      }).catch(() => {});
     }
   }
 
