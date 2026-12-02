@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { openDb, recordChange, row, getMeta } from "./db.js";
 import { Publisher } from "./worker.js";
+import { siteSync } from "./sync.js";
 import { formSpec, coerce } from "./fields.js";
 import { partsFor } from "../src/impact.js";
 import { templateClosure } from "../src/render.js";
@@ -22,9 +23,11 @@ const OUT = process.env.OUT_DIR ?? "dist";
 const STATE = process.env.STATE_DIR ?? "state";
 const schema = JSON.parse(readFileSync("schema/cars.json", "utf8"));
 if (process.env.IMAGE_DIR) schema.image.dir = process.env.IMAGE_DIR;
+// the public build renders 320 px photos (IMAGE_WIDTH, and PHOTO_ARGS for new ones: "--width 320 --quality 70 --grain 22")
+if (process.env.IMAGE_WIDTH) schema.image.width = Number(process.env.IMAGE_WIDTH);
 const db = openDb(join(STATE, "admin.db"), "data/cars.jsonl");
 const publisher = new Publisher({
-  db, schema, out: OUT, stateDir: STATE, siteUrl: `http://localhost:${SITE_PORT}`,
+  db, schema, out: OUT, stateDir: STATE, siteUrl: process.env.SITE_URL ?? `http://localhost:${SITE_PORT}`, sync: siteSync(OUT),
   quietMs: Number(process.env.QUIET_MS ?? 3000), maxWaitMs: Number(process.env.MAX_WAIT_MS ?? 20000),
   control: process.env.ADAPTIVE === "0" ? { ratio: 1 } : {}, autoMerge: process.env.AUTO_MERGE !== "0",
 }).start();

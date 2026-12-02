@@ -77,8 +77,10 @@ const PHOTO_FIELDS = new Set(["color", "body_type"]); // the synthetic photo is 
 const newestFirst = (a, b) => (a.listed_at !== b.listed_at ? (a.listed_at < b.listed_at ? 1 : -1) : b.id - a.id);
 
 export class Publisher {
-  constructor({ db, schema, out = "dist", stateDir = "state", siteUrl = "http://localhost:4173", quietMs = 3000, maxWaitMs = 20000, control = {}, autoMerge = true, channelsFile }) {
-    Object.assign(this, { db, schema, out, stateDir, siteUrl, autoMerge, channelsFile });
+  constructor({ db, schema, out = "dist", stateDir = "state", siteUrl = "http://localhost:4173", quietMs = 3000, maxWaitMs = 20000, control = {}, autoMerge = true, channelsFile, sync = null }) {
+    Object.assign(this, { db, schema, out, stateDir, siteUrl, autoMerge, channelsFile, sync });
+    // the first send compares contents (the other side may hold an equivalent build)
+    this.syncState = { pending: Boolean(sync), first: true, retryAt: 0 };
     this.control = new Scheduler({ quietMs, maxWaitMs, ...control });
     this.busy = false;
     this.reload();
@@ -170,7 +172,13 @@ export class Publisher {
     this.observe(now);
     if (this.busy) return;
     const job = this.db.prepare("SELECT * FROM jobs WHERE status = 'waiting' ORDER BY id").all().find((j) => this.eta(j, now) === 0);
-    if (!job) return;
+    if (!job) {
+      if (this.syncState.pending && now >= this.syncState.retryAt) {
+        this.busy = true;
+        await this.sendSite().finally(() => { this.busy = false; });
+      }
+      return;
+    }
     this.busy = true;
     const started = Date.now();
     const traceId = newTraceId(); // one id per job: its log line and anything correlated with it
@@ -190,10 +198,28 @@ export class Publisher {
       error = err;
       console.error(`job #${job.id} failed (trace ${traceId})`, err);
       this.db.prepare("UPDATE jobs SET status = 'failed', finished_at = ?, error = ? WHERE id = ?").run(Date.now(), String(err.stack ?? err), job.id);
+    }
+    try {
+      if (!error && this.sync) {
+        this.syncState.pending = true;
+        await this.sendSite();
+      }
     } finally {
       this.busy = false;
     }
     sendOps(jobTelemetry(job, { summary, error, ms: Date.now() - started, traceId })).catch(() => {});
+  }
+
+  /** Sends the site (PUBLISH_TARGET); on failure, tries again in 30 s or after the next job. */
+  async sendSite() {
+    try {
+      const ms = await this.sync({ checksum: this.syncState.first });
+      this.syncState = { pending: false, first: false, retryAt: 0 };
+      console.log(`site sent in ${ms} ms`);
+    } catch (err) {
+      this.syncState.retryAt = Date.now() + 30_000;
+      console.error(`site not sent, retrying in 30 s: ${err.message}`);
+    }
   }
 
   // ------------------------------------------------------- update job
@@ -471,7 +497,7 @@ export class Publisher {
   renderPhotos(cars) {
     const tmp = join(this.stateDir, "photos-queue.jsonl");
     writeFileSync(tmp, cars.map((c) => JSON.stringify(c)).join("\n") + "\n");
-    const r = spawnSync(process.execPath, ["scripts/photos.js", "--in", tmp, "--out", this.schema.image.dir, "--workers", "2"], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, ["scripts/photos.js", "--in", tmp, "--out", this.schema.image.dir, "--workers", "2", ...(process.env.PHOTO_ARGS ?? "").split(/\s+/).filter(Boolean)], { encoding: "utf8" });
     if (r.status !== 0) throw new Error(`photo rendering failed: ${r.stderr}`);
     this.thumbs = loadThumbs(this.schema);
   }

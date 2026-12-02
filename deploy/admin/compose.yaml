@@ -1,0 +1,24 @@
+# The publisher on the mini PC (deploy/ansible of site-analytics: compose_app
+# "static-motors-admin"). The panel is only on the tailnet (a Tailscale
+# container next to it, added by Ansible); after every job the site goes to the
+# VPS by rsync over WireGuard (PUBLISH_TARGET).
+services:
+  admin:
+    build: .
+    image: static-motors-admin:local
+    restart: unless-stopped
+    environment:
+      SITE_URL: https://static-motors.johnowl.com
+      IMAGE_WIDTH: "320"
+      PHOTO_ARGS: --width 320 --quality 70 --grain 22
+      PUBLISH_TARGET: ${PUBLISH_TARGET:-}
+      PUBLISH_SSH: ssh -i /secrets/publish_key -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/secrets/known_hosts -o ControlMaster=auto -o ControlPath=/tmp/publish-%C -o ControlPersist=120
+      ANALYTICS_URL: /a
+      ANALYTICS_SITE: static-motors
+      ANALYTICS_KEY: pk_static_motors_ada77373f0121a58
+      ANALYTICS_CONSENT: required
+      OPS_URL: ${OPS_URL:-}
+      OPS_TOKEN: ${OPS_TOKEN:-}
+    volumes:
+      - ${REPO_DIR:?the clone of the static-motors repository}:/repo
+      - ./secrets:/secrets:ro

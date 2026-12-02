@@ -1,0 +1,4 @@
+.env
+secrets/
+docker-compose.tailnet.yml
+tailnet-serve.json
