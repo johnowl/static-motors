@@ -8,6 +8,13 @@
 }
 
 :80 {
+	# access log (JSON on stdout): the VPS collector ships it to ClickHouse (ops.http_logs),
+	# with the IP truncated and the path without its query string
+	log {
+		output stdout
+		format json
+	}
+
 	# the default list plus the binary index files (bitmaps, columns,
 	# permutations): they shrink 30–45% and are most of a first visit
 	encode zstd gzip {
