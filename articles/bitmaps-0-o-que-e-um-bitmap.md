@@ -41,7 +41,7 @@ Um bitmap representa um conjunto de números inteiros usando **um bit para cada 
 
 Veja as permissões da Carla: ler posts (1), comentar (6), ver usuários (8), ver faturas (12) e ver relatórios (14). Como bitmap, são 16 bits, com os bits 1, 6, 8, 12 e 14 ligados:
 
-![À esquerda, as permissões da Carla: 1, 6, 8, 12 e 14. À direita, um bitmap de 16 posições, de 0 a 15, com o bit ligado nas posições 1, 6, 8, 12 e 14 e desligado nas outras.](img/bm0-conjunto.png)
+![Em cima, as permissões da Carla: 1, 6, 8, 12 e 14. Embaixo, um bitmap de 16 posições, de 0 a 15, com o bit ligado nas posições 1, 6, 8, 12 e 14 e desligado nas outras.](img/bm0-conjunto.png)
 
 Repare que o bitmap não guarda os números das permissões. O número é a posição do bit. Por isso, saber se a Carla pode ver as faturas não exige procurar nada em uma lista: basta olhar o bit da posição 12. E as 16 permissões da Carla cabem em 2 bytes.
 
