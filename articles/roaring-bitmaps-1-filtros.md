@@ -61,7 +61,7 @@ A ideia é simples:
 
 - um id de 32 bits é dividido em duas metades;
 - os 16 bits de cima escolhem um **container** (um pedaço de até 65.536 ids);
-- os 16 bits de baixo são guardados dentro do container.
+- dentro do container, só os 16 bits de baixo são guardados, porque a metade de cima já está implícita na chave do container.
 
 Veja o carro de id 70.000 escrito em 32 bits:
 
@@ -69,10 +69,12 @@ Veja o carro de id 70.000 escrito em 32 bits:
 
 Os 16 bits de cima valem 1 e os de baixo valem 4.464, porque 70.000 = 1 × 65.536 + 4.464. Cada container cobre 65.536 ids seguidos: o container 0 vai de 0 a 65.535, o container 1 vai de 65.536 a 131.071, e assim por diante.
 
+Então o carro 70.000 fica no container 1, e dentro dele não se guarda o número 70.000, que precisaria de 32 bits, mas só a posição dele dentro da faixa, 4.464, que cabe em 16 bits. É como um endereço: a chave diz o bairro e o container guarda só o número da casa. Para recuperar o id, basta fazer a conta ao contrário: 1 × 65.536 + 4.464 = 70.000. Com isso, cada id ocupa 2 bytes em vez de 4.
+
 Cada container tem uma de duas formas:
 
-- **ArrayContainer**: um array ordenado de valores de 16 bits, 2 bytes por id. Bom para conjuntos esparsos;
-- **BitmapContainer**: um bitmap fixo de 65.536 bits, 8 KB. Bom para conjuntos densos.
+- **ArrayContainer**: uma lista ordenada desses números de 16 bits, 2 bytes por id. Bom para conjuntos esparsos;
+- **BitmapContainer**: um bitmap fixo de 65.536 bits, 8 KB, em que o número de 16 bits é a posição do bit: guardar o 4.464 é ligar o bit 4.464. Bom para conjuntos densos.
 
 O ponto de troca é 4.096 elementos, porque 4.096 × 2 bytes = 8 KB, exatamente o tamanho do bitmap. Abaixo disso o array é menor, acima disso o bitmap é menor.
 
