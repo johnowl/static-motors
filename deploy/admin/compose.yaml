@@ -2,6 +2,8 @@
 # "static-motors-admin"). The panel is only on the tailnet (a Tailscale
 # container next to it, added by Ansible); after every job the site goes to the
 # VPS by rsync over WireGuard (PUBLISH_TARGET).
+name: static-motors-admin
+
 services:
   admin:
     build: .
