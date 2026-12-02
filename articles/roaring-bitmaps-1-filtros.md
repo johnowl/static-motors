@@ -60,8 +60,8 @@ O Roaring bitmap resolve esse problema dividindo o conjunto em pedaços e escolh
 A ideia é simples:
 
 - um id de 32 bits é dividido em duas metades;
-- os 16 bits de cima escolhem um **container** (um pedaço de até 65.536 ids);
-- dentro do container, só os 16 bits de baixo são guardados, porque a metade de cima já está implícita na chave do container.
+- os 16 bits de cima identificam o **container**: a faixa de 65.536 ids a que o id pertence;
+- os 16 bits de baixo dizem a posição do id dentro da faixa do container, e só eles são guardados.
 
 Veja o carro de id 70.000 escrito em 32 bits:
 
