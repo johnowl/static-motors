@@ -11,6 +11,6 @@ fi
 # skips photos that exist; slow only the first time
 node scripts/photos.js --in data/cars.jsonl --out data/img --width 320 --quality 70 --grain 22
 if [ ! -f dist/data/manifest.json ]; then
-  node scripts/build.js --in data/cars.jsonl --out dist --pages none --image-width 320 --site-url "$SITE_URL"
+  node scripts/build.js --in data/cars.jsonl --out dist --pages "${SITE_PAGES:-all}" --image-width 320 --site-url "$SITE_URL"
 fi
 exec node admin/server.js

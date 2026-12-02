@@ -687,7 +687,10 @@ export class Publisher {
     writeFileSync("data/cars.jsonl", lines.join("\n") + "\n");
     const output = await new Promise((resolve, reject) => {
       const args = ["scripts/build.js", "--in", "data/cars.jsonl", "--out", this.out, "--state", this.stateDir, "--site-url", this.siteUrl];
-      if (this.manifest.pages === false) args.push("--pages", "none");
+      // SITE_PAGES=all|none decides; without it, the current build's choice is kept
+      const pages = process.env.SITE_PAGES ?? (this.manifest.pages === false ? "none" : "all");
+      if (pages === "none") args.push("--pages", "none");
+      if (this.schema.image?.width) args.push("--image-width", String(this.schema.image.width));
       if (this.channelsFile) args.push("--channels", this.channelsFile);
       const child = spawn(process.execPath, args);
       let log = "";

@@ -12,6 +12,8 @@ services:
     environment:
       SITE_URL: https://static-motors.johnowl.com
       IMAGE_WIDTH: "320"
+      # one HTML page per car (car/<id>.html); a full rebuild in the panel applies a change here
+      SITE_PAGES: all
       PHOTO_ARGS: --width 320 --quality 70 --grain 22
       PUBLISH_TARGET: ${PUBLISH_TARGET:-}
       PUBLISH_SSH: ssh -i /secrets/publish_key -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/secrets/known_hosts -o ControlMaster=auto -o ControlPath=/tmp/publish-%C -o ControlPersist=120
