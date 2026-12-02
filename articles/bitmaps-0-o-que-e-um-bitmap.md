@@ -15,16 +15,24 @@ As permissões do nosso exemplo
 
 Vamos imaginar um sistema de blog com 16 permissões, cada uma com um número de 0 a 15:
 
-| Número | Permissão | Número | Permissão |
-|---|---|---|---|
-| 0 | ver o painel | 8 | ver usuários |
-| 1 | ler posts | 9 | convidar usuários |
-| 2 | escrever posts | 10 | editar usuários |
-| 3 | editar posts | 11 | apagar usuários |
-| 4 | apagar posts | 12 | ver faturas |
-| 5 | publicar | 13 | pagar faturas |
-| 6 | comentar | 14 | ver relatórios |
-| 7 | moderar comentários | 15 | exportar relatórios |
+| Número | Permissão |
+|---|---|
+| 0 | ver o painel |
+| 1 | ler posts |
+| 2 | escrever posts |
+| 3 | editar posts |
+| 4 | apagar posts |
+| 5 | publicar |
+| 6 | comentar |
+| 7 | moderar comentários |
+| 8 | ver usuários |
+| 9 | convidar usuários |
+| 10 | editar usuários |
+| 11 | apagar usuários |
+| 12 | ver faturas |
+| 13 | pagar faturas |
+| 14 | ver relatórios |
+| 15 | exportar relatórios |
 
 Um bit por permissão
 --------------------
