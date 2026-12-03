@@ -1,0 +1,179 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>What is a bitmap? (copy into Medium)</title><style>body{max-width:720px;margin:40px auto;font:18px/1.6 Georgia,serif;padding:0 16px}img{max-width:100%}pre{background:#f4f4f4;padding:12px;overflow:auto;font-size:14px}</style></head><body>
+<h1>What is a bitmap?</h1>
+<h2>Storing a user&#39;s permissions with one bit each, and checking them with a single AND</h2>
+<p>Almost every system has to answer the same question on every request: can this user do this? Can they publish a post? Delete another user? See the invoices? A common way to store this is a list of permissions per user, or a table in the database. But there is a much more compact and faster way: a <strong>bitmap</strong>.</p>
+<p>In this article we&#39;ll see what a bitmap is, using a user&#39;s permissions as the example: how to store them, combine roles, check if an action is allowed and revoke a permission, all with bit operations. Then we&#39;ll see how a bitmap looks in memory, a complete implementation in JavaScript, where else bitmaps are used and what their limitations are.</p>
+<h2>The permissions in our example</h2>
+<p>Let&#39;s imagine a blog system with 16 permissions, each one with a number from 0 to 15:</p>
+<pre><code> 0  view the dashboard        8  view users
+ 1  read posts                9  invite users
+ 2  write posts              10  edit users
+ 3  edit posts               11  delete users
+ 4  delete posts             12  view invoices
+ 5  publish                  13  pay invoices
+ 6  comment                  14  view reports
+ 7  moderate comments        15  export reports
+</code></pre>
+<h2>One bit per permission</h2>
+<p>A bitmap represents a set of integers using <strong>one bit for each possible number</strong>. The bit at position <code>n</code> is 1 if the number <code>n</code> is in the set, and 0 if it isn&#39;t.</p>
+<p>Look at Carla&#39;s permissions: read posts (1), comment (6), view users (8), view invoices (12) and view reports (14). As a bitmap, that&#39;s 16 bits, with bits 1, 6, 8, 12 and 14 turned on:</p>
+<p><img src="img/bitmap-set.png" alt="At the top, Carla's permissions: 1, 6, 8, 12 and 14. Below, a bitmap with 16 positions, from 0 to 15, with the bit on at positions 1, 6, 8, 12 and 14 and off everywhere else."></p>
+<p>Notice that the bitmap doesn&#39;t store the permission numbers. The number is the position of the bit. So, to know if Carla can see the invoices, you don&#39;t search a list: you just look at bit 12. And all of Carla&#39;s permissions fit in 2 bytes.</p>
+<h2>Combining roles with OR</h2>
+<p>Instead of granting permissions one by one, systems usually group them into roles. In our blog, the <strong>editor</strong> role has permissions 1 to 6 (read, write, edit, delete, publish and comment), and the <strong>moderator</strong> role has read posts (1), comment (6), moderate comments (7) and view users (8).</p>
+<p>Ana has both roles. Her permissions are the <strong>union</strong> of the two sets, which in bits is an <code>OR</code>: the bit is on where either of the two is on.</p>
+<p><img src="img/bitmap-operations.png" alt="Three rows of 16 bits, one column per permission, from 0 to 15. The editor row has bits on for permissions 1 to 6. The moderator row has bits on for permissions 1, 6, 7 and 8. The OR row, which is Ana's permissions, has bits on for permissions 1 to 8."></p>
+<p>A new role is just one more <code>OR</code>. And the permissions that appear in both roles, like read posts, are not counted twice: the bit was already on.</p>
+<h2>Checking a permission with AND</h2>
+<p>Now Ana tries to delete a user. This action requires two permissions: view users (8) and delete users (11). To check it, we do an <code>AND</code> between Ana&#39;s permissions and the required ones: the bit is on only where both are on.</p>
+<p><img src="img/bitmap-checking.png" alt="Three rows of 16 bits. The Ana row has bits on for permissions 1 to 8. The required row has bits on for permissions 8 and 11. The AND row has only bit 8 on; permission 11 is marked in red as the missing one."></p>
+<p>The action is allowed if the result of the <code>AND</code> is <strong>equal</strong> to the required permissions, which means none of them was left out. Here the result has only permission 8: 11 is missing, so Ana can&#39;t delete users. To publish a post, which requires write posts (2) and publish (5), the <code>AND</code> returns exactly 2 and 5, and the action is allowed.</p>
+<p>Notice that the check costs the same for one permission or for ten: it&#39;s a single <code>AND</code> and a comparison.</p>
+<h2>Other operations</h2>
+<p>The other set operations also become bit operations:</p>
+<ul>
+<li><strong>revoking</strong> a permission is a difference, an <code>AND NOT</code>: removing &quot;delete posts&quot; from Ana is <code>ana AND NOT {4}</code>, which turns off only bit 4;</li>
+<li><strong>what changed</strong> between two versions of the permissions is an <code>XOR</code>: the bit is on where the two are different, great for an audit log;</li>
+<li><strong>how many</strong> permissions a user has is just counting the bits that are on, an operation so common that it has its own name: <code>popcount</code> (from <em>population count</em>).</li>
+</ul>
+<h2>How a bitmap looks in memory</h2>
+<p>A computer doesn&#39;t work with loose bits, but with words of 32 or 64 bits. That&#39;s why a bitmap is stored as a sequence of integers, each one carrying 32 bits of the set. In JavaScript, the natural structure for this is a <code>Uint32Array</code>.</p>
+<p>With 16 permissions, everything fits in a single word: Ana&#39;s permissions, 1 to 8, are the number 510. But if the system grows to 64 permissions, we need two words: the first one stores permissions 0 to 31, and the second one 32 to 63. To find the bit of a permission <code>n</code>, we split it in two parts:</p>
+<ul>
+<li><code>n &gt;&gt;&gt; 5</code>, which is dividing by 32, gives <strong>which word</strong>;</li>
+<li><code>n &amp; 31</code>, which is the remainder of the division by 32, gives <strong>which bit</strong> inside it.</li>
+</ul>
+<p>Look at permission 37: <code>37 &gt;&gt;&gt; 5</code> is 1 and <code>37 &amp; 31</code> is 5, so it&#39;s bit 5 of word 1, because 37 = 32 + 5. Inside each word, bits are numbered from right to left, from 0 to 31:</p>
+<p><img src="img/bitmap-words.png" alt="Two 32-bit words, words[0] with permissions 0 to 31 and words[1] with permissions 32 to 63, with bits numbered from 31 to 0 from left to right. In words[0], bits 1 to 8 are on. In words[1], bit 5 is highlighted in orange and represents permission 37."></p>
+<p>Using <code>&gt;&gt;&gt;</code> and <code>&amp;</code> instead of division and remainder is not just a preference: they are one-cycle operations for the processor, and that&#39;s why we divide by 32, a power of 2.</p>
+<h2>The code</h2>
+<p>This is a complete bitmap implementation in JavaScript, with the operations we saw:</p>
+<pre><code class="language-js">class Bitmap {
+  constructor(size) {
+    this.size = size;
+    this.words = new Uint32Array(Math.ceil(size / 32)); // 32 bits per word
+  }
+
+  static of(size, numbers) {
+    const b = new Bitmap(size);
+    for (const n of numbers) b.add(n);
+    return b;
+  }
+
+  add(n) {
+    this.words[n &gt;&gt;&gt; 5] |= 1 &lt;&lt; (n &amp; 31); // turns bit n on
+  }
+
+  has(n) {
+    return (this.words[n &gt;&gt;&gt; 5] &amp; (1 &lt;&lt; (n &amp; 31))) !== 0;
+  }
+
+  or(other) {
+    const out = new Bitmap(this.size);
+    for (let i = 0; i &lt; this.words.length; i++) out.words[i] = this.words[i] | other.words[i];
+    return out;
+  }
+
+  and(other) {
+    const out = new Bitmap(this.size);
+    for (let i = 0; i &lt; this.words.length; i++) out.words[i] = this.words[i] &amp; other.words[i];
+    return out;
+  }
+
+  andNot(other) {
+    const out = new Bitmap(this.size);
+    for (let i = 0; i &lt; this.words.length; i++) out.words[i] = this.words[i] &amp; ~other.words[i];
+    return out;
+  }
+
+  /** Are all the bits of `other` on here? */
+  hasAll(other) {
+    for (let i = 0; i &lt; this.words.length; i++) {
+      if ((this.words[i] &amp; other.words[i]) !== other.words[i]) return false;
+    }
+    return true;
+  }
+
+  count() {
+    let total = 0;
+    for (let w of this.words) {
+      while (w !== 0) {
+        w &amp;= w - 1; // turns off the rightmost bit that is on
+        total++;
+      }
+    }
+    return total;
+  }
+
+  toArray() {
+    const out = [];
+    for (let n = 0; n &lt; this.size; n++) if (this.has(n)) out.push(n);
+    return out;
+  }
+}
+</code></pre>
+<p>Some details:</p>
+<ul>
+<li><code>1 &lt;&lt; (n &amp; 31)</code> creates a number with only bit <code>n &amp; 31</code> on. With <code>|=</code> that bit is turned on in the word, without touching the others; with <code>&amp;</code>, the result is only different from zero if the bit was already on;</li>
+<li><code>hasAll</code> is the permission check we saw: the <code>AND</code> with the required permissions has to return the required permissions themselves;</li>
+<li><code>or</code>, <code>and</code> and <code>andNot</code> combine <strong>32 permissions at once</strong>, one word at a time;</li>
+<li><code>count</code> uses a classic trick: <code>w &amp; (w - 1)</code> turns off the rightmost bit that is on, so the loop runs once per bit that is on, and not 32 times per word. Many languages have a dedicated instruction for this, but JavaScript doesn&#39;t.</li>
+</ul>
+<p>And our example:</p>
+<pre><code class="language-js">// the 16 permissions from the list: the value is the position of the bit
+const P = {
+  VIEW_DASHBOARD: 0,
+  READ_POSTS: 1,
+  WRITE_POSTS: 2,
+  EDIT_POSTS: 3,
+  DELETE_POSTS: 4,
+  PUBLISH: 5,
+  COMMENT: 6,
+  MODERATE_COMMENTS: 7,
+  VIEW_USERS: 8,
+  INVITE_USERS: 9,
+  EDIT_USERS: 10,
+  DELETE_USERS: 11,
+  VIEW_INVOICES: 12,
+  PAY_INVOICES: 13,
+  VIEW_REPORTS: 14,
+  EXPORT_REPORTS: 15,
+};
+
+const editor = Bitmap.of(16, [P.READ_POSTS, P.WRITE_POSTS, P.EDIT_POSTS, P.DELETE_POSTS, P.PUBLISH, P.COMMENT]);
+const moderator = Bitmap.of(16, [P.READ_POSTS, P.COMMENT, P.MODERATE_COMMENTS, P.VIEW_USERS]);
+const ana = editor.or(moderator); // [1, 2, 3, 4, 5, 6, 7, 8]
+
+const publishPost = Bitmap.of(16, [P.WRITE_POSTS, P.PUBLISH]);
+const deleteUser = Bitmap.of(16, [P.VIEW_USERS, P.DELETE_USERS]);
+
+ana.hasAll(publishPost); // true
+ana.hasAll(deleteUser);  // false: the AND returns only [8]
+
+const withoutDeletePosts = ana.andNot(Bitmap.of(16, [P.DELETE_POSTS]));
+withoutDeletePosts.count(); // 7
+</code></pre>
+<p>Pretty simple, right?</p>
+<h2>Where else bitmaps are used</h2>
+<p>Unix file permissions are the best-known example: the <code>755</code> in <code>chmod</code> is three groups of 3 bits (read, write, execute) for the owner, the group and everyone else. But bitmaps are in many other places:</p>
+<ul>
+<li><strong>Redis</strong>: the <code>SETBIT</code> and <code>BITCOUNT</code> commands are widely used to count daily active users, with one bitmap per day and one bit per user;</li>
+<li><strong>databases</strong>: Oracle has bitmap indexes, great for columns with few distinct values, and PostgreSQL builds bitmaps during a query to combine more than one index (the <code>BitmapAnd</code> and <code>Bitmap Heap Scan</code> steps you see in <code>EXPLAIN</code>);</li>
+<li><strong>file systems</strong>: Linux&#39;s ext4 keeps track of which disk blocks are free in bitmaps;</li>
+<li><strong>operating systems</strong>: Linux uses bit masks to say which processors a program can run on;</li>
+<li><strong>Bloom filters</strong>: the structure that answers &quot;definitely not here&quot; or &quot;maybe here&quot; using a bitmap and a few hash functions.</li>
+</ul>
+<h2>The limitations</h2>
+<p>For permissions, a bitmap is almost perfect: few numbers, lots of checks. The limitation shows up when the set holds large and sparse numbers: <strong>the size of a bitmap depends on the largest possible number, not on how many numbers the set has</strong>.</p>
+<p>Now imagine the question the other way around: which users have the permission to delete users? With 1 million users, that bitmap would have 1 million bits, 125,000 bytes, even if only 3 admins have the permission. Almost every bit would be zero.</p>
+<p>Other limitations:</p>
+<ul>
+<li>the numbers must be small, non-negative integers. Large ids, like UUIDs, must be mapped to 0, 1, 2... first;</li>
+<li>listing the numbers in the set means going through every word, even if the set has only a few numbers.</li>
+</ul>
+<p>To solve the space problem there are <strong>compressed bitmaps</strong>, which store runs of zeros in a compact way and keep the operations fast. The most used one today is the Roaring bitmap, the subject of the next article.</p>
+<h2>Conclusion</h2>
+<p>As we saw, a bitmap represents a set of integers with one bit per number, and with that, combining roles, checking permissions, revoking and counting become bit operations that the processor does 32 or 64 at a time. The advantage is speed and simplicity: the complete implementation fits in a few dozen lines, and a permission check is one <code>AND</code> and one comparison. The disadvantage is the space when the numbers are large and the set is sparse, which is the problem compressed bitmaps solve.</p>
+<p>I hope it helps you. If you have questions or suggestions, leave a comment below. Happy coding!</p>
+
+</body></html>
